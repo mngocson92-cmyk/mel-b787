@@ -342,3 +342,12 @@ details.sec:not(.etl) .body { padding: 8px 12px 12px; }
 .etl-chips .chip { max-width: 100%; white-space: normal; text-align: left; }
 .etl-chips .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .etl-sub { margin: 18px 0 8px; padding-top: 10px; border-top: 2px solid var(--line); font-weight: 700; font-size: .85rem; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+/* each ETL item (defer + action) in its own numbered frame */
+.etl-item { border: 2px solid var(--accent); border-radius: 12px; padding: 8px 12px 12px; margin-top: 12px; }
+.etl-item.link { border-style: dashed; }
+.etl-item.rel { border-color: var(--bad); }
+.etl-it { font-size: .92rem; color: var(--ink); }
+.etl-it b { color: var(--accent); letter-spacing: .03em; }
+.etl-item.rel .etl-it b { color: var(--bad); }
+.etl-item .etl-o:first-of-type { margin-top: 6px; }
+#etlOut > .row { margin-top: 12px; }

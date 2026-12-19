@@ -763,21 +763,22 @@ function etlAuto(cfg, vi, sh) {
     dl: dt ? fmtEtl(dt, sh.fmt) : (v.dlText || '') };
 }
 // text of one ADD (defer + action) and its linked OPS LIMIT ADDs
+// One ETL item = one Defer block + one Action block. Returns the items in raising order.
 function etlEntries(f, label) {
-  const p = label ? label + ' · ' : '';
-  const out = [
-    { h: p + 'Defer block', t: `${f.when || '...'} FOUND ${f.sym || '...'}${f.corr ? `. CORRELATED WITH ${f.corr}` : ''}`, sep: label ? 2 : 0, label },
-    { h: p + 'Action block', t: `ADD ${f.add} "${f.desc || '...'}" IS RAISED REF ${f.ref}. ${f.reason}.${f.dur ? ' ' + f.dur + '.' : ''} DEADLINE: ${f.dl || '...'}. MAINT PROC: ${f.mp || 'NO'}. MAINT REPETITIVE: ${f.rep || 'NO'}. OPS PROC: ${f.ops}. OPS LIMIT: ${f.lims.length ? 'YES' : 'NO'}.` }];
-  f.lims.forEach((l, i) => out.push(
-    { h: `${p}ADD liên kết ${i + 1}: Defer block`, t: `REF ADD ${f.add} "${f.desc}"`, sep: 1 },
-    { h: `${p}ADD liên kết ${i + 1}: Action block`, t: `ADD ${f.add} "${l}" IS RAISED REF ${f.ref}. DEADLINE: ${f.dl || '...'}. OPS LIMIT: YES.` }));
-  return out;
+  const name = label || f.title || 'Mục chính';
+  const items = [{ title: label ? `${label} (raise kèm)` : name, rel: !!label, blocks: [
+    { h: 'Defer block', t: `${f.when || '...'} FOUND ${f.sym || '...'}${f.corr ? `. CORRELATED WITH ${f.corr}` : ''}` },
+    { h: 'Action block', t: `ADD ${f.add} "${f.desc || '...'}" IS RAISED REF ${f.ref}. ${f.reason}.${f.dur ? ' ' + f.dur + '.' : ''} DEADLINE: ${f.dl || '...'}. MAINT PROC: ${f.mp || 'NO'}. MAINT REPETITIVE: ${f.rep || 'NO'}. OPS PROC: ${f.ops}. OPS LIMIT: ${f.lims.length ? 'YES' : 'NO'}.` }] }];
+  f.lims.forEach((l, i) => items.push({ title: `ADD liên kết OPS LIMIT${f.lims.length > 1 ? ' ' + (i + 1) : ''} của ${name}`, link: true, blocks: [
+    { h: 'Defer block', t: `REF ADD ${f.add} "${f.desc}"` },
+    { h: 'Action block', t: `ADD ${f.add} "${l}" IS RAISED REF ${f.ref}. DEADLINE: ${f.dl || '...'}. OPS LIMIT: YES.` }] }));
+  return items;
 }
 
 function etlBox(cfg) {
   const st = { v: 0, touched: {} };
   const opt = (arr, sel) => arr.map(x => `<option${x === sel ? ' selected' : ''}>${esc(x)}</option>`).join('');
-  const fmt = store.get('etlFmt', 'mon');
+  const fmt = store.get('etlFmt', 'slash');
   // related items: [{r (relation), it, cfg, on, sym, symT, desc, descT, lim:Set}]
   const rel = (cfg.rel || []).flatMap((r, ri) => r.cands.map(c => {
     const rc = etlCfgMel(c.it, relatedEicas(c.it), parseCatA(c.it));
@@ -815,6 +816,7 @@ function etlBox(cfg) {
     <label>Triệu chứng (Fault symptom)<input id="etlSym" value="${esc(cfg.sym || '')}" autocapitalize="characters" placeholder="VD: STATUS: APU hoặc ... INOP / MISSING"></label>
     ${cfg.syms.length ? `<div class="etl-chips">${cfg.syms.map(s => `<button type="button" class="chip" data-sym="${esc(s)}">${esc(s)}</button>`).join('')}</div>` : ''}
     <label>Mô tả hỏng hóc (Defect description)<input id="etlDesc" autocapitalize="characters"></label>
+    ${relHtml}
     <div id="etlWarn"></div>
     <div id="etlOut"></div>
     <p class="hint">Kiểm tra lại toàn bộ nội dung trước khi ghi vào ETL. Định dạng theo file Syntax.</p>
@@ -825,7 +827,7 @@ function etlBox(cfg) {
     </div>
     <div class="f2">
       <label>CAT / thời hạn sửa<input id="etlDur"></label>
-      <label>DEADLINE (ngày UTC)<span class="row nowrap"><input id="etlDl" style="flex:1;min-width:0"><select id="etlFmt" aria-label="Định dạng ngày"><option value="mon"${fmt === 'mon' ? ' selected' : ''}>28DEC26</option><option value="slash"${fmt === 'slash' ? ' selected' : ''}>28/12/2026</option></select></span></label>
+      <label>DEADLINE (ngày UTC)<span class="row nowrap"><input id="etlDl" style="flex:1;min-width:0"><select id="etlFmt" aria-label="Định dạng ngày"><option value="slash"${fmt === 'slash' ? ' selected' : ''}>dd/mm/yyyy</option><option value="mon"${fmt === 'mon' ? ' selected' : ''}>ddMMMyy</option></select></span></label>
     </div>
     <div class="f2">
       <label>MAINT PROC<input id="etlMp"></label>
@@ -837,9 +839,8 @@ function etlBox(cfg) {
       ${cfg.limits.map((l, i) => `<label class="radio"><input type="checkbox" data-lim="${i}"${cfg.limOn === false ? '' : ' checked'}> ${esc(l)}</label>`).join('') || '<div class="hint">Không thấy hạn chế khai thác trong mục này.</div>'}
       <input id="etlLimX" placeholder="Hạn chế khác (nếu có)…" autocapitalize="characters">
     </fieldset>
-    ${relHtml}
   </div></details>`;
-  let out = [];
+  let out = [], flat = [];
   const after = () => {
     const f = id => $('#' + id);
     const q = sel => C().querySelector(sel);
@@ -865,7 +866,8 @@ function etlBox(cfg) {
       const lx = U(f('etlLimX').value); if (lx) lims.push(lx);
       const common = { when: U(f('etlWhen').value), reason: U(f('etlReason').value) };
       const desc = U(f('etlDesc').value), dl = U(f('etlDl').value);
-      out = etlEntries({ ...common, sym, add: a.add, desc, ref: U(f('etlRef').value), dur: U(f('etlDur').value), dl,
+      const ref = U(f('etlRef').value);
+      out = etlEntries({ ...common, title: ref.replace(/\s+REV\s*\S*$/, '').replace(/^(\w+):\s*/, '$1 ').replace(/^NEF NEF-/, 'NEF-'), sym, add: a.add, desc, ref, dur: U(f('etlDur').value), dl,
         mp: U(f('etlMp').value), rep: U(f('etlRep').value), ops: f('etlOps').value, lims });
       const w = [!common.when ? 'Chọn lúc phát hiện (TRANSIT CHECK, TERM CHECK…) ở ô Phát hiện khi.' : '', cfg.warn, a.v.warn, !sym ? 'Chọn đúng EICAS message (hoặc nhập triệu chứng) ở ô Triệu chứng.' : '', a.v.needAmm && !s.amm && !st.touched.mp ? 'Nhập AMM REV (ô AMM REV ở phần Chỉnh chi tiết bên dưới, hoặc nút REV trên cùng) để hoàn thiện MAINT PROC.' : '',
         !dl ? 'Chưa có DEADLINE: nhập tay theo điều kiện trong tài liệu.' : '', a.v.dlText && !st.touched.dl ? 'Hạn tính theo chuyến bay / flight day / điều kiện: không quy ra ngày được, kiểm tra lại cách ghi DEADLINE.' : ''];
@@ -884,7 +886,10 @@ function etlBox(cfg) {
       if (rel.some(x => x.r.kind === 'req') && !rel.some(x => x.on && x.r.kind === 'req')) w.push('Mục này có MEL liên quan phải raise kèm (xem phần MEL LIÊN QUAN PHẢI RAISE KÈM). Đánh dấu mục cần raise.');
       C().querySelectorAll('[data-when]').forEach(c => c.classList.toggle('on', c.dataset.when === common.when));
       f('etlWarn').innerHTML = w.filter(Boolean).map(x => `<div class="note">⚠ ${esc(x)}</div>`).join('');
-      f('etlOut').innerHTML = out.map((o, i) => `${o.sep === 2 ? `<div class="etl-sep big"></div><div class="etl-rh">${esc(o.label)} (raise kèm)</div>` : o.sep ? '<div class="etl-sep"></div>' : ''}<div class="etl-o"><div class="etl-h"><span>${esc(o.h)}</span><button type="button" class="btn sm" data-copy="${i}">Copy</button></div><pre>${esc(o.t)}</pre></div>`).join('')
+      flat = [];
+      f('etlOut').innerHTML = out.map((it, n) => `<div class="etl-item${it.rel ? ' rel' : ''}${it.link ? ' link' : ''}"><div class="etl-it"><b>ITEM ${n + 1}</b> · ${esc(it.title)}</div>`
+        + it.blocks.map(b => { flat.push(b.t); return `<div class="etl-o"><div class="etl-h"><span>${esc(b.h)}</span><button type="button" class="btn sm" data-copy="${flat.length - 1}">Copy</button></div><pre>${esc(b.t)}</pre></div>`; }).join('')
+        + `</div>`).join('')
         + `<div class="row"><button type="button" class="btn" data-copy="all">Copy tất cả</button></div>`;
     };
     const box = f('etl');
@@ -916,7 +921,7 @@ function etlBox(cfg) {
       const rs = e.target.closest('[data-rchip]');
       if (rs) { const x = rel[+rs.dataset.rchip]; x.sym = rs.dataset.v; x.symT = true; x.descT = false; q(`[data-rsym="${rs.dataset.rchip}"]`).value = x.sym; upd(); return; }
       const c = e.target.closest('[data-copy]'); if (!c) return;
-      const txt = c.dataset.copy === 'all' ? out.map(o => o.t).join('\n') : out[+c.dataset.copy].t;
+      const txt = c.dataset.copy === 'all' ? out.map((it, n) => [`ITEM ${n + 1} - ${it.title}`, ...it.blocks.map(b => b.t)].join('\n')).join('\n\n') : flat[+c.dataset.copy];
       try { await navigator.clipboard.writeText(txt); }
       catch (err) { const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e2) { } ta.remove(); }
       const o = c.textContent; c.textContent = '✓ Đã copy'; setTimeout(() => c.textContent = o, 1500);
