@@ -766,7 +766,7 @@ function etlAuto(cfg, vi, sh) {
 function etlEntries(f, label) {
   const p = label ? label + ' · ' : '';
   const out = [
-    { h: p + 'Defer block', t: `${f.when} FOUND ${f.sym || '...'}${f.corr ? `. CORRELATED WITH ${f.corr}` : ''}`, sep: label ? 2 : 0, label },
+    { h: p + 'Defer block', t: `${f.when || '...'} FOUND ${f.sym || '...'}${f.corr ? `. CORRELATED WITH ${f.corr}` : ''}`, sep: label ? 2 : 0, label },
     { h: p + 'Action block', t: `ADD ${f.add} "${f.desc || '...'}" IS RAISED REF ${f.ref}. ${f.reason}.${f.dur ? ' ' + f.dur + '.' : ''} DEADLINE: ${f.dl || '...'}. MAINT PROC: ${f.mp || 'NO'}. MAINT REPETITIVE: ${f.rep || 'NO'}. OPS PROC: ${f.ops}. OPS LIMIT: ${f.lims.length ? 'YES' : 'NO'}.` }];
   f.lims.forEach((l, i) => out.push(
     { h: `${p}ADD liên kết ${i + 1}: Defer block`, t: `REF ADD ${f.add} "${f.desc}"`, sep: 1 },
@@ -808,12 +808,17 @@ function etlBox(cfg) {
   const html = `<details class="sec etl" id="etl"><summary>✎ TẠO SYNTAX ETL</summary><div class="body">
     ${cfg.variants.length > 1 ? `<div class="etl-v">${cfg.variants.map((v, i) => `<label class="radio"><input type="radio" name="etlV" value="${i}"${i ? '' : ' checked'}> ${esc(v.label)}</label>`).join('')}</div>` : ''}
     <div class="f2">
-      <label>Phát hiện khi<input id="etlWhen" list="etlWhenL" value="${esc(store.get('etlWhen', 'TRANSIT CHECK'))}" autocapitalize="characters"></label>
+      <div><label>Phát hiện khi<input id="etlWhen" list="etlWhenL" value="" autocapitalize="characters" placeholder="Chọn bên dưới hoặc tự gõ"></label>
+        <div class="etl-chips when">${ETL_WHEN.map(x => `<button type="button" class="chip" data-when="${x}">${x}</button>`).join('')}</div></div>
       <label>Thời điểm phát hiện (giờ máy)<input type="datetime-local" id="etlTime" value="${nowLocal()}"></label>
     </div><datalist id="etlWhenL">${ETL_WHEN.map(x => `<option value="${x}">`).join('')}</datalist>
     <label>Triệu chứng (Fault symptom)<input id="etlSym" value="${esc(cfg.sym || '')}" autocapitalize="characters" placeholder="VD: STATUS: APU hoặc ... INOP / MISSING"></label>
     ${cfg.syms.length ? `<div class="etl-chips">${cfg.syms.map(s => `<button type="button" class="chip" data-sym="${esc(s)}">${esc(s)}</button>`).join('')}</div>` : ''}
     <label>Mô tả hỏng hóc (Defect description)<input id="etlDesc" autocapitalize="characters"></label>
+    <div id="etlWarn"></div>
+    <div id="etlOut"></div>
+    <p class="hint">Kiểm tra lại toàn bộ nội dung trước khi ghi vào ETL. Định dạng theo file Syntax.</p>
+    <div class="etl-sub">Chỉnh chi tiết (nếu cần)</div>
     <div class="f2">
       <label>Tài liệu (REF)<input id="etlRef"></label>
       <label>Lý do defer<select id="etlReason">${opt(ETL_REASONS, store.get('etlReason', 'NIL TIME'))}</select></label>
@@ -833,9 +838,6 @@ function etlBox(cfg) {
       <input id="etlLimX" placeholder="Hạn chế khác (nếu có)…" autocapitalize="characters">
     </fieldset>
     ${relHtml}
-    <div id="etlWarn"></div>
-    <div id="etlOut"></div>
-    <p class="hint">Kiểm tra lại toàn bộ nội dung trước khi ghi vào ETL. Định dạng theo file Syntax.</p>
   </div></details>`;
   let out = [];
   const after = () => {
@@ -865,7 +867,7 @@ function etlBox(cfg) {
       const desc = U(f('etlDesc').value), dl = U(f('etlDl').value);
       out = etlEntries({ ...common, sym, add: a.add, desc, ref: U(f('etlRef').value), dur: U(f('etlDur').value), dl,
         mp: U(f('etlMp').value), rep: U(f('etlRep').value), ops: f('etlOps').value, lims });
-      const w = [cfg.warn, a.v.warn, !sym ? 'Chọn đúng EICAS message (hoặc nhập triệu chứng) ở ô Triệu chứng.' : '', a.v.needAmm && !s.amm && !st.touched.mp ? 'Nhập AMM REV (revision AMM đang dùng) để hoàn thiện MAINT PROC.' : '',
+      const w = [!common.when ? 'Chọn lúc phát hiện (TRANSIT CHECK, TERM CHECK…) ở ô Phát hiện khi.' : '', cfg.warn, a.v.warn, !sym ? 'Chọn đúng EICAS message (hoặc nhập triệu chứng) ở ô Triệu chứng.' : '', a.v.needAmm && !s.amm && !st.touched.mp ? 'Nhập AMM REV (ô AMM REV ở phần Chỉnh chi tiết bên dưới, hoặc nút REV trên cùng) để hoàn thiện MAINT PROC.' : '',
         !dl ? 'Chưa có DEADLINE: nhập tay theo điều kiện trong tài liệu.' : '', a.v.dlText && !st.touched.dl ? 'Hạn tính theo chuyến bay / flight day / điều kiện: không quy ra ngày được, kiểm tra lại cách ghi DEADLINE.' : ''];
       // related ADDs, raised together with the main one
       rel.forEach((x, i) => {
@@ -880,6 +882,7 @@ function etlBox(cfg) {
         if (!ra.dl) w.push(`MEL liên quan ${x.it.n}: chưa có DEADLINE, nhập tay sau khi copy.`);
       });
       if (rel.some(x => x.r.kind === 'req') && !rel.some(x => x.on && x.r.kind === 'req')) w.push('Mục này có MEL liên quan phải raise kèm (xem phần MEL LIÊN QUAN PHẢI RAISE KÈM). Đánh dấu mục cần raise.');
+      C().querySelectorAll('[data-when]').forEach(c => c.classList.toggle('on', c.dataset.when === common.when));
       f('etlWarn').innerHTML = w.filter(Boolean).map(x => `<div class="note">⚠ ${esc(x)}</div>`).join('');
       f('etlOut').innerHTML = out.map((o, i) => `${o.sep === 2 ? `<div class="etl-sep big"></div><div class="etl-rh">${esc(o.label)} (raise kèm)</div>` : o.sep ? '<div class="etl-sep"></div>' : ''}<div class="etl-o"><div class="etl-h"><span>${esc(o.h)}</span><button type="button" class="btn sm" data-copy="${i}">Copy</button></div><pre>${esc(o.t)}</pre></div>`).join('')
         + `<div class="row"><button type="button" class="btn" data-copy="all">Copy tất cả</button></div>`;
@@ -891,7 +894,6 @@ function etlBox(cfg) {
       if (key) st.touched[key] = true;
       if (t.dataset.rsym) { const x = rel[+t.dataset.rsym]; x.sym = t.value; x.symT = true; }
       if (t.dataset.rdesc) { const x = rel[+t.dataset.rdesc]; x.desc = t.value; x.descT = true; }
-      if (id === 'etlWhen') store.set('etlWhen', U(t.value));
       if (id === 'etlAmm') { let o = {}; try { o = JSON.parse(store.get('revs', '{}')) || {}; } catch (e2) { } o.AMM = t.value.trim(); setRevs(o); }
       if (id === 'etlTime') { const d = $('#disc'); if (d && d.value !== t.value) { d.value = t.value; d._upd && d._upd(); } }
       upd();
@@ -907,6 +909,8 @@ function etlBox(cfg) {
       upd();
     });
     box.addEventListener('click', async e => {
+      const wh = e.target.closest('[data-when]');
+      if (wh) { f('etlWhen').value = wh.dataset.when; upd(); return; }
       const s = e.target.closest('[data-sym]');
       if (s) { f('etlSym').value = s.dataset.sym; st.touched.desc = false; upd(); return; }
       const rs = e.target.closest('[data-rchip]');

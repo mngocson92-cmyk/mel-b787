@@ -338,3 +338,7 @@ details.sec:not(.etl) .body { padding: 8px 12px 12px; }
 .pdfbtn small { font-size: .75rem; opacity: .85; }
 .pdfbtn.off { color: var(--muted); border: 1px dashed var(--line); border-radius: 10px; }
 .cbody > details.etl:first-child { margin-top: 0; }
+.etl-chips.when { margin: -4px 0 10px; }
+.etl-chips .chip { max-width: 100%; white-space: normal; text-align: left; }
+.etl-chips .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.etl-sub { margin: 18px 0 8px; padding-top: 10px; border-top: 2px solid var(--line); font-weight: 700; font-size: .85rem; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
