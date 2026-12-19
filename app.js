@@ -582,7 +582,10 @@ function dueBox(it) {
 }
 
 // ---------- ETL syntax helper (format from Syntax.docx; rules MME 3.61, NEF 2.1, QN-2025-41, QN-2025-55) ----------
-const ETL_WHEN = ['TRANSIT CHECK', 'TERM CHECK', 'PRE-FLIGHT CHECK', 'DAILY CHECK', 'WEEKLY CHECK', 'CREW REPORT'];
+const ETL_WHEN0 = ['TRANSIT CHECK', 'TERM CHECK', 'PRE-FLIGHT CHECK', 'DAILY CHECK', 'WEEKLY CHECK', 'CREW REPORT'];
+// suggestions edited by the user in Excel (build/import_syms.py) replace the generated ones
+const symOv = (k, id) => (DB.symov && DB.symov[k] && DB.symov[k][id]) || null;
+const etlWhenList = () => (DB.symov && DB.symov.when && DB.symov.when.length ? DB.symov.when : ETL_WHEN0);
 const ETL_REASONS = ['NIL TIME', 'LACK OF TIME', 'NIL SPARE', 'NIL TOOL', 'NIL MANPOWER'];
 const MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 const EVL = { Status: 'STATUS', Advisory: 'ADVISORY', Caution: 'CAUTION', Warning: 'WARNING', Memo: 'MEMO', Comm: 'COMM' };
@@ -705,8 +708,9 @@ function etlCfgMel(it, evs, a) {
   const lv = it.tp.filter(x => !/\d[A-Z]$/.test(x[0]) && !/^(787-\d|For\b)/.test(x[1]));
   const last = lv[lv.length - 1] || it.tp[0];
   const name = lv.length > 1 && last[0].length > 8 ? `${shortT(lv[0][1])} (${shortT(last[1])})` : shortT(last[1]);
-  const syms = [...evs.map(evSym), U(name) + ' INOP'];
-  const pre = S.sym && S.sym.id === it.id ? S.sym.v : evs.length === 1 ? syms[0] : evs.length ? '' : syms[0];
+  const ov = symOv('mel', it.id);
+  const syms = ov ? ov.s : [...evs.map(evSym), U(name) + ' INOP'];
+  const pre = S.sym && S.sym.id === it.id ? S.sym.v : ov ? ov.d : evs.length === 1 ? syms[0] : evs.length ? '' : syms[0];
   const seen = new Set();
   const rows = it.rows.filter(r => !seen.has(r.cat) && seen.add(r.cat));
   const variants = rows.map(r => {
@@ -727,12 +731,14 @@ function etlCfgNef(n) {
   const st = U(shortT(n.t));
   const variants = n.v.map(v => ({ label: n.v.length > 1 ? `${v.eff}: ${v.interval}` : '', dur: U(v.interval.replace(/^0?(\d)\b/, '0$1')), calc: intervalCalc(v.interval),
     mp: /\(M\)/.test(v.remark) ? `C/O MAINTENANCE PROCEDURE IAW ${n.id}` : 'NO' }));
-  return { add: 'C', ref: `NEF: ${n.id} REV${REV('NEF')}`, syms: n.synth ? [] : [st + ' DAMAGED', st + ' MISSING', st + ' INOP'], sym: n.synth ? '' : '',
+  const ov = symOv('nef', n.id);
+  return { add: 'C', ref: `NEF: ${n.id} REV${REV('NEF')}`, syms: ov ? ov.s : n.synth ? [] : [st + ' DAMAGED', st + ' MISSING', st + ' INOP'], sym: ov ? ov.d : '',
     rep: '', limits: [], variants, warn: n.synth ? 'Mô tả rõ, chi tiết hỏng hóc (vị trí, kích thước, trong giới hạn AMM nào, REV) như ví dụ của QN-2025-55.' : '' };
 }
 function etlCfgPmm(p) {
   const st = U(p.t || p.pn) + ' PLACARD';
-  const syms = [st + ' MISSING', st + ' DAMAGED', st + ' ILLEGIBLE'];
+  const ov = symOv('pmm', p.id);
+  const syms = ov ? ov.s : [st + ' MISSING', st + ' DAMAGED', st + ' ILLEGIBLE'];
   const melV = id => {
     const it = byId.get(id) || { rows: [{}] }; const cat = it.rows[0].cat;
     return { label: id === '11-01-50B' ? 'MEL 11-01-50B · có biện pháp thay thế (CAT C)' : 'MEL 11-01-50A · không có biện pháp thay thế (CAT A, chỉ bay về main base)',
@@ -744,11 +750,12 @@ function etlCfgPmm(p) {
     calc: months ? d => addMonthsUTC(d, months) : d => deadline(d, days), rep: '', ops: 'NO', mp: 'NO' });
   const variants = p.cl === 'Essential' ? [melV('11-01-50B'), melV('11-01-50A'), { ...nefV('NEF-PLA-02', 0, 30, 'NEF-PLA-02 · chỉ hư hỏng bề ngoài, vẫn đọc rõ (30 ngày)') }]
     : [nefV('NEF-PLA-02', 0, 30, 'NEF-PLA-02 · placard khác (30 ngày)'), nefV('NEF-PLA-01', 9, 0, 'NEF-PLA-01 · placard đánh số panel (09 tháng)')];
-  return { syms, sym: syms[0], limits: [], variants };
+  return { syms, sym: ov ? ov.d : syms[0], limits: [], variants };
 }
 function etlCfgCdl(c) {
   const pen = /reduce|penalt|weight|drag|fuel mileage/i.test(c.b.map(b => b[1]).join(' '));
-  return { add: 'B', ref: `CDL: ${c.n} REV${REV('CDL')}`, syms: [U(shortT(c.t)) + ' MISSING'], sym: U(shortT(c.t)) + ' MISSING', rep: '',
+  const ov = symOv('cdl', c.n);
+  return { add: 'B', ref: `CDL: ${c.n} REV${REV('CDL')}`, syms: ov ? ov.s : [U(shortT(c.t)) + ' MISSING'], sym: ov ? ov.d : U(shortT(c.t)) + ' MISSING', rep: '',
     limits: pen ? [`PERFORMANCE PENALTY IAW CDL ${c.n}`] : [], limOn: pen,
     variants: [{ dur: '06 MONTHS', calc: d => addMonthsUTC(d, 6), ops: 'NO', mp: 'NO' }],
     warn: 'CDL: hạn ban đầu 06 tháng (QN-2025-55), sẽ được MCC đánh giá lại ở lần hangar check.' };
@@ -810,9 +817,9 @@ function etlBox(cfg) {
     ${cfg.variants.length > 1 ? `<div class="etl-v">${cfg.variants.map((v, i) => `<label class="radio"><input type="radio" name="etlV" value="${i}"${i ? '' : ' checked'}> ${esc(v.label)}</label>`).join('')}</div>` : ''}
     <div class="f2">
       <div><label>Phát hiện khi<input id="etlWhen" list="etlWhenL" value="" autocapitalize="characters" placeholder="Chọn bên dưới hoặc tự gõ"></label>
-        <div class="etl-chips when">${ETL_WHEN.map(x => `<button type="button" class="chip" data-when="${x}">${x}</button>`).join('')}</div></div>
+        <div class="etl-chips when">${etlWhenList().map(x => `<button type="button" class="chip" data-when="${esc(x)}">${esc(x)}</button>`).join('')}</div></div>
       <label>Thời điểm phát hiện (giờ máy)<input type="datetime-local" id="etlTime" value="${nowLocal()}"></label>
-    </div><datalist id="etlWhenL">${ETL_WHEN.map(x => `<option value="${x}">`).join('')}</datalist>
+    </div><datalist id="etlWhenL">${etlWhenList().map(x => `<option value="${esc(x)}">`).join('')}</datalist>
     <label>Triệu chứng (Fault symptom)<input id="etlSym" value="${esc(cfg.sym || '')}" autocapitalize="characters" placeholder="VD: STATUS: APU hoặc ... INOP / MISSING"></label>
     ${cfg.syms.length ? `<div class="etl-chips">${cfg.syms.map(s => `<button type="button" class="chip" data-sym="${esc(s)}">${esc(s)}</button>`).join('')}</div>` : ''}
     <label>Mô tả hỏng hóc (Defect description)<input id="etlDesc" autocapitalize="characters"></label>
