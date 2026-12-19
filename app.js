@@ -379,7 +379,7 @@ function detailMel(it) {
   };
   const relLi = r => `<li>${r.nums.map(n => `<a href="#/find/${n}">${n}</a>`).join(r.one ? ' hoặc ' : ', ')}${relSub(r)}${r.kind === 'cond' ? ` <span class="small">· Điều kiện: ${esc(r.cond)}</span>` : ''}</li>`;
   const relReq = ecfg.rel.filter(r => !r.allNA && r.kind === 'req'), relCond = ecfg.rel.filter(r => !r.allNA && r.kind === 'cond');
-  const relBanner = (relReq.length ? `<div class="note relnote">⚠ <b>Phải dispatch kèm MEL liên quan</b><ul>${relReq.map(relLi).join('')}</ul>Dùng nút Tạo syntax ETL bên dưới để raise kèm.</div>` : '')
+  const relBanner = (relReq.length ? `<div class="note relnote">⚠ <b>Phải dispatch kèm MEL liên quan</b><ul>${relReq.map(relLi).join('')}</ul>Mở phần Tạo syntax ETL ngay bên dưới để raise kèm.</div>` : '')
     + (relCond.length ? `<div class="note relmaynote">⚠ <b>Có thể phải raise kèm MEL liên quan</b> (chỉ khi đúng điều kiện)<ul>${relCond.map(relLi).join('')}</ul></div>` : '');
   const hlRx = due.a ? new RegExp(due.a.phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') : null;
   // per-aircraft numbers (e.g. "Number installed: 10 - Applicable to ... / 9 - Applicable to ...")
@@ -402,7 +402,8 @@ function detailMel(it) {
   const sec = (k, title, cls) => it[k] && it[k].length ? `<details class="sec ${cls}" data-sec="${k}"><summary><h2>${title}</h2></summary><div class="body">${blocks(it[k], cls === 'rem' ? hlRx : null)}</div></details>` : '';
   const html = `
     ${it.tp.length > 1 ? `<div class="crumb">${it.tp.slice(0, -1).map(x => `<span class="mono">${esc(x[0])}</span> ${esc(x[1])}`).join('<br>')}</div>` : ''}
-    <h1 class="item"><span class="num">${esc(it.n)}${it.sec === 'EEL' ? ' · EEL (Section 4)' : ''}</span>${esc(it.title)}</h1>
+    <div class="ihead"><h1 class="item"><span class="num">${esc(it.n)}${it.sec === 'EEL' ? ' · EEL (Section 4)' : ''}</span>${esc(it.title)}</h1>
+      ${S.hasPdf ? `<button class="btn pri pdfbtn" id="openPdf" title="Xem trang gốc MEL"><span>📄 Trang gốc</span><small>tr. ${it.pg}</small></button>` : `<span class="pdfbtn off"><span>Trang gốc</span><small>tr. ${it.pg}</small></span>`}</div>
     ${ap}${effNote}
     ${tbl}
     ${tnTable}
@@ -411,6 +412,7 @@ function detailMel(it) {
     ${star ? `<div class="note">(*) Áp dụng thủ tục MEL Judgment by PIC theo FOM 8.6.</div>` : ''}
     ${/\(M\)/.test(r0.proc) ? `<div class="note">(M) Phải thực hiện quy trình bảo dưỡng bên dưới trước khi khai thác.</div>` : ''}
     ${/\(O\)/.test(r0.proc) ? `<div class="note">(O) Có quy trình khai thác cho tổ bay. Lưu ý tối đa 4 mục MEL có (O) cùng lúc.</div>` : ''}
+    ${etl.html}
     <div class="sec-tools"><button type="button" class="btn sm" id="secAll">Mở tất cả</button></div>
     ${sec('remarks', 'ĐIỀU KIỆN (REMARKS / EXCEPTIONS)', 'rem')}
     ${sec('maint', 'MAINTENANCE (M)', 'm')}
@@ -418,11 +420,6 @@ function detailMel(it) {
     ${sec('ops', 'OPERATIONS (O)', 'o')}
     ${sec('ops_note', 'OPERATIONS NOTE', 'o')}
     ${due.html}
-    <div class="row" style="margin:12px 0">
-      ${S.hasPdf ? `<button class="btn pri" id="openPdf">📄 Xem trang gốc (tr. ${it.pg})</button>` : `<span class="hint">Trang gốc MEL: ${it.pg}</span>`}
-      <button class="btn pri" id="etlBtn">✎ Tạo syntax ETL</button>
-    </div>
-    ${etl.html}
     ${evU.length ? `<h3>EICAS message liên quan</h3>${evU.map(o => row('eicas', o, href('eicas', o))).join('')}` : ''}
     ${siblings.length ? `<h3>Các mục cùng nhóm</h3>${siblings.map(o => row('mel', o, href('mel', o))).join('')}` : ''}
     <p class="hint">Trang ${it.pgs.join(', ')} · hiệu lực trang ${esc(it.dt || '')}</p>`;

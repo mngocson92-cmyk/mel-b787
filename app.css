@@ -331,3 +331,10 @@ details.sec:not(.etl) .body { padding: 8px 12px 12px; }
   .hidena input { width: 16px; height: 16px; }
 }
 #etl { scroll-margin-top: 52px; }
+/* item title with the original-page button on its right */
+.ihead { display: flex; align-items: flex-start; gap: 10px; }
+.ihead h1.item { flex: 1; min-width: 0; }
+.pdfbtn { flex: none; display: flex; flex-direction: column; align-items: center; line-height: 1.2; padding: 7px 10px; font-size: .9rem; margin-top: 4px; white-space: nowrap; }
+.pdfbtn small { font-size: .75rem; opacity: .85; }
+.pdfbtn.off { color: var(--muted); border: 1px dashed var(--line); border-radius: 10px; }
+.cbody > details.etl:first-child { margin-top: 0; }
