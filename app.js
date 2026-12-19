@@ -942,37 +942,94 @@ function etlBox(cfg) {
 }
 
 // ---------- PDF viewer ----------
+// Continuous view: every page has a placeholder of the same size (all MEL pages are 396x612 pt), so wheel / swipe
+// scrolls smoothly through the document. Only pages near the screen get a canvas; far ones are released to save memory.
 let pdfDoc = null, pdfPageNo = 1, pdfScale = 1, pdfjs = null;
+const PV = { built: false, bw: 396, bh: 612, gap: 10, s: 1, w: 0, h: 0, gen: 0, live: new Map(), raf: 0, prog: false };
 async function openPdf(p) {
   pdfPageNo = p; const wasOpen = !$('#pdfModal').hidden; $('#pdfModal').hidden = false;
   if (!wasOpen) { const dock = canDock() && store.get('pdfDock', '') === '1'; document.body.classList.toggle('docked', dock); $('#pdfDock').textContent = dock ? '⤢ Toàn màn hình' : '⇆ So sánh'; document.body.style.overflow = dock ? '' : 'hidden'; }
   $('#pdfMsg').textContent = pdfDoc ? '' : 'Đang mở tài liệu gốc… (lần đầu cần tải 15 MB)';
   try {
     if (!pdfjs) { pdfjs = await import('./vendor/pdf.min.mjs'); pdfjs.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.mjs'; }
-    if (!pdfDoc) pdfDoc = await pdfjs.getDocument({ url: 'docs/MEL_B787.pdf', disableRange: true, disableStream: true }).promise;
+    if (!pdfDoc) {
+      pdfDoc = await pdfjs.getDocument({ url: 'docs/MEL_B787.pdf', disableRange: true, disableStream: true }).promise;
+      const v = (await pdfDoc.getPage(1)).getViewport({ scale: 1 }); PV.bw = v.width; PV.bh = v.height;
+    }
     $('#pdfMsg').textContent = '';
-    renderPdf();
+    if (!PV.built) buildPages();
+    layoutPdf(); goPage(p);
   } catch (e) { $('#pdfMsg').textContent = 'Không mở được tài liệu gốc: ' + e.message; }
 }
-let rendering = null;
-async function renderPdf() {
-  if (!pdfDoc) return;
-  pdfPageNo = Math.max(1, Math.min(pdfDoc.numPages, pdfPageNo));
-  $('#pdfPage').textContent = pdfPageNo + ' / ' + pdfDoc.numPages;
-  const page = await pdfDoc.getPage(pdfPageNo);
-  const box = $('#pdfScroll');
-  const base = page.getViewport({ scale: 1 });
-  const fit = Math.min((box.clientWidth - 16) / base.width, 2.2);
-  const vp = page.getViewport({ scale: fit * pdfScale });
-  const dpr = Math.min(window.devicePixelRatio || 1, 3);
-  const c = $('#pdfCanvas');
-  c.width = Math.floor(vp.width * dpr); c.height = Math.floor(vp.height * dpr);
-  c.style.width = Math.floor(vp.width) + 'px'; c.style.height = Math.floor(vp.height) + 'px';
-  if (rendering) { try { rendering.cancel(); } catch (e) { } }
-  rendering = page.render({ canvasContext: c.getContext('2d'), viewport: vp, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null });
-  try { await rendering.promise; } catch (e) { }
-  box.scrollTop = 0;
+function buildPages() {
+  const wrap = $('#pdfPages'); let h = '';
+  for (let i = 1; i <= pdfDoc.numPages; i++) h += `<div class="pg" data-n="${i}"><span>${i}</span></div>`;
+  wrap.innerHTML = h; PV.built = true;
 }
+// size of one page on screen for the current width and zoom
+function layoutPdf() {
+  if (!PV.built) return;
+  const box = $('#pdfScroll');
+  const fit = Math.min((box.clientWidth - 16) / PV.bw, 2.2);
+  const s = fit * pdfScale, w = Math.floor(PV.bw * s), h = Math.floor(PV.bh * s);
+  if (w === PV.w && h === PV.h) return;
+  const pos = PV.h ? (box.scrollTop - pdfBase()) / (PV.h + PV.gap) : null;      // keep the same spot in the document
+  PV.s = s; PV.w = w; PV.h = h; PV.gen++;
+  const wrap = $('#pdfPages');
+  wrap.style.setProperty('--pw', w + 'px'); wrap.style.setProperty('--ph', h + 'px'); wrap.style.setProperty('--pg', PV.gap + 'px');
+  for (const n of [...PV.live.keys()]) releasePage(n);
+  if (pos !== null) box.scrollTop = pdfBase() + pos * (h + PV.gap);
+  updatePdf();
+}
+// scroll offset of the first page inside #pdfScroll (below any message, plus the 8px padding)
+const pdfBase = () => { const box = $('#pdfScroll'); return $('#pdfPages').getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop + 8; };
+const pageTop = n => pdfBase() + (n - 1) * (PV.h + PV.gap);
+function goPage(n, smooth) {
+  n = Math.max(1, Math.min(pdfDoc.numPages, n)); pdfPageNo = n;
+  const box = $('#pdfScroll');
+  box.scrollTo({ top: pageTop(n), behavior: smooth ? 'smooth' : 'auto' });
+  $('#pdfPage').textContent = n + ' / ' + pdfDoc.numPages;
+  updatePdf();
+}
+function releasePage(n) {
+  const r = PV.live.get(n); if (!r) return;
+  if (r.task) { try { r.task.cancel(); } catch (e) { } }
+  if (r.c) { r.c.width = r.c.height = 0; r.c.remove(); }
+  PV.live.delete(n);
+}
+async function renderPage(n) {
+  const el = $('#pdfPages').children[n - 1]; if (!el || PV.live.has(n)) return;
+  const gen = PV.gen, rec = { c: null, task: null }; PV.live.set(n, rec);
+  try {
+    const page = await pdfDoc.getPage(n);
+    if (gen !== PV.gen || PV.live.get(n) !== rec) return;
+    const vp = page.getViewport({ scale: PV.s });
+    // sharp on high-density screens, but keep each canvas under ~8 MP (iPhone/iPad canvas memory limits)
+    const dpr = Math.min(window.devicePixelRatio || 1, 3, Math.sqrt(8e6 / (vp.width * vp.height)));
+    const c = document.createElement('canvas');
+    c.width = Math.floor(vp.width * dpr); c.height = Math.floor(vp.height * dpr);
+    rec.c = c;
+    rec.task = page.render({ canvasContext: c.getContext('2d'), viewport: vp, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null });
+    await rec.task.promise; rec.task = null;
+    if (gen !== PV.gen || PV.live.get(n) !== rec) { c.width = c.height = 0; return; }
+    el.appendChild(c);
+  } catch (e) { if (PV.live.get(n) === rec) PV.live.delete(n); }
+}
+// after each scroll: page number, render the pages on screen (and one either side), drop the far ones
+function updatePdf() {
+  if (!pdfDoc || !PV.h) return;
+  const box = $('#pdfScroll'), step = PV.h + PV.gap;
+  const top = box.scrollTop - pdfBase(), bot = top + box.clientHeight;
+  const first = Math.max(1, Math.floor(top / step) + 1), last = Math.min(pdfDoc.numPages, Math.floor(bot / step) + 1);
+  const mid = Math.max(1, Math.min(pdfDoc.numPages, Math.floor((top + box.clientHeight / 2) / step) + 1));
+  pdfPageNo = mid; $('#pdfPage').textContent = mid + ' / ' + pdfDoc.numPages;
+  const want = [];
+  for (let n = mid; n <= last + 1 && n <= pdfDoc.numPages; n++) want.push(n);
+  for (let n = mid - 1; n >= first - 1 && n >= 1; n--) want.push(n);
+  want.forEach(renderPage);
+  for (const n of [...PV.live.keys()]) if (n < first - 3 || n > last + 3) releasePage(n);
+}
+$('#pdfScroll').addEventListener('scroll', () => { if (!PV.raf) PV.raf = requestAnimationFrame(() => { PV.raf = 0; updatePdf(); }); }, { passive: true });
 $('#pdfClose').onclick = () => { $('#pdfModal').hidden = true; document.body.style.overflow = ''; document.body.classList.remove('docked'); };
 // compare mode (wide screens): original page docked on the right, app content on the left
 const canDock = () => window.matchMedia('(min-width: 900px)').matches;
@@ -980,15 +1037,18 @@ function setDock(on) {
   document.body.classList.toggle('docked', on);
   $('#pdfDock').textContent = on ? '⤢ Toàn màn hình' : '⇆ So sánh';
   document.body.style.overflow = on ? '' : 'hidden';
-  renderPdf();
+  layoutPdf();
 }
 $('#pdfDock').onclick = () => { const on = !document.body.classList.contains('docked'); store.set('pdfDock', on ? '1' : ''); setDock(on); };
 let rsz = null;
-window.addEventListener('resize', () => { if ($('#pdfModal').hidden) return; clearTimeout(rsz); rsz = setTimeout(renderPdf, 250); });
-$('#pdfPrev').onclick = () => { pdfPageNo--; renderPdf(); };
-$('#pdfNext').onclick = () => { pdfPageNo++; renderPdf(); };
-$('#pdfZoomIn').onclick = () => { pdfScale = Math.min(pdfScale * 1.3, 4); renderPdf(); };
-$('#pdfZoomOut').onclick = () => { pdfScale = Math.max(pdfScale / 1.3, 0.5); renderPdf(); };
+window.addEventListener('resize', () => { if ($('#pdfModal').hidden) return; clearTimeout(rsz); rsz = setTimeout(layoutPdf, 200); });
+$('#pdfPrev').onclick = () => pdfDoc && goPage(pdfPageNo - 1, true);
+$('#pdfNext').onclick = () => pdfDoc && goPage(pdfPageNo + 1, true);
+const zoomBy = f => { pdfScale = Math.max(0.5, Math.min(4, pdfScale * f)); layoutPdf(); };
+$('#pdfZoomIn').onclick = () => zoomBy(1.25);
+$('#pdfZoomOut').onclick = () => zoomBy(1 / 1.25);
+// Ctrl + wheel (trackpad pinch on a computer) zooms the document instead of the whole app
+$('#pdfScroll').addEventListener('wheel', e => { if (!e.ctrlKey) return; e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1); }, { passive: false });
 
 // ---------- routing ----------
 
