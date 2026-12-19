@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tra cứu MEL B787</title>
+<meta name="claude:search" content="Ứng dụng tra cứu MEL Boeing 787: tìm mục MEL theo số ATA, tên hệ thống hoặc EICAS message, xem điều kiện, CAT, quy trình (M) và (O), tính hạn sửa chữa. Kèm tra cứu CDL, NEF và placard. Minimum Equipment List lookup for aircraft maintenance.">
+<meta name="theme-color" content="#0b3d5c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="MEL B787">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="topbar">
+  <a href="#/" class="brand" aria-label="Trang chủ">MEL&nbsp;B787</a>
+  <button id="revBtn" class="revbtn" type="button" title="Revision tài liệu (bấm để xem, sửa)"></button>
+  <div class="sbox"><input id="q" type="search" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Tìm số mục, tên hệ thống, EICAS…" aria-label="Tìm kiếm"></div>
+  <label class="tail">
+    <span class="tail-lbl">Tàu</span>
+    <select id="tailSel" aria-label="Chọn số đăng ký tàu"></select>
+  </label>
+  <label class="hidena" id="hideNaL" hidden><input type="checkbox" id="hideNa"><span class="l">Ẩn MEL không áp dụng</span><span class="s">Ẩn N/A</span></label>
+  <a href="#/info" class="iconbtn" aria-label="Thông tin">ⓘ</a>
+</header>
+<nav class="tabs" id="tabs"></nav>
+<div id="app" class="panes" data-depth="0">
+  <aside id="paneA" class="pane a"></aside>
+  <section id="paneB" class="pane b"><div class="loading">Đang tải dữ liệu…</div></section>
+  <main id="paneC" class="pane c" tabindex="-1"></main>
+</div>
+<div id="pdfModal" class="modal" hidden>
+  <div class="modal-bar">
+    <button id="pdfClose" class="btn">✕ Đóng</button>
+    <button id="pdfPrev" class="btn">‹</button>
+    <span id="pdfPage">–</span>
+    <button id="pdfNext" class="btn">›</button>
+    <button id="pdfZoomOut" class="btn">−</button>
+    <button id="pdfZoomIn" class="btn">+</button>
+    <button id="pdfDock" class="btn pdf-dock" title="Đặt trang gốc cạnh nội dung app để so sánh">⇆ So sánh</button>
+  </div>
+  <div id="pdfScroll" class="pdf-scroll"><canvas id="pdfCanvas"></canvas><div id="pdfMsg" class="pdf-msg"></div></div>
+</div>
+<div id="revPanel" class="revpanel" hidden></div>
+<div id="toast" class="toast" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
