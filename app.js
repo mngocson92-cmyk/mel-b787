@@ -1,4 +1,4 @@
-// Tra cứu MEL B787 - offline web app
+// Tra cứu MEL B787 / A321 / A350 - offline web app
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fold = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
@@ -10,21 +10,47 @@ const ATA = { '11': 'Placards / Markings', '21': 'Air Conditioning', '22': 'Auto
   '35': 'Oxygen', '38': 'Water / Waste', '42': 'Integrated Modular Avionics', '44': 'Cabin Systems', '45': 'Central Maintenance System',
   '46': 'Information Systems', '47': 'Nitrogen Generation', '49': 'Airborne Auxiliary Power', '50': 'Cargo & Accessory Compartments',
   '52': 'Doors', '55': 'Stabilizers', '56': 'Windows', '57': 'Wings', '71': 'Power Plant', '73': 'Engine Fuel and Control',
-  '74': 'Ignition', '75': 'Bleed Air', '77': 'Engine Indicating', '78': 'Engine Exhaust', '79': 'Engine Oil', '80': 'Starting' };
+  '74': 'Ignition', '75': 'Bleed Air', '77': 'Engine Indicating', '78': 'Engine Exhaust', '79': 'Engine Oil', '80': 'Starting',
+  '36': 'Pneumatic', '70': 'Standard Practices - Engines', '72': 'Engine', '76': 'Engine Controls' };
 const NO_EXT_ATA = ['22', '24', '27', '34'];
 const CAT_DAYS = { B: 3, C: 10, D: 120 };
 
 let DB = null;
 const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { } } };
-const S = { hideNA: store.get('hideNA', '1') === '1', tail: store.get('tail', ''), filter: 'all', q: '', hasPdf: false, mode: 'browse', last: {}, lastTab: store.get('lastTab', 'mel') };
+// fleets: key, label, data file, original MEL PDF size (MB)
+const FLEETS = [['b787', 'B787', 'data/db.json', 15], ['a321', 'A321', 'data/a321.json', 18], ['a350', 'A350', 'data/a350.json', 14]];
+const fleet0 = store.get('fleet', 'b787');
+const S = { fleet: FLEETS.some(f => f[0] === fleet0) ? fleet0 : 'b787', hideNA: store.get('hideNA', '1') === '1', tail: '', filter: 'all', q: '', hasPdf: false, mode: 'browse', last: {}, lastTab: store.get('lastTab', 'mel') };
+// per-fleet storage keys (B787 keeps the names it had before Airbus was added)
+const fk = k => S.fleet === 'b787' ? k : k + ':' + S.fleet;
+S.tail = store.get(fk('tail'), '');
 const byId = new Map();
+let AB = false;   // Airbus data (A321 / A350): MEL items with dispatch letters, ECAM alerts / dispatch messages
+const fleetOf = () => FLEETS.find(f => f[0] === S.fleet);
+const pdfUrl = () => DB.meta.pdf || 'docs/MEL_B787.pdf';
 
 // ---------- data ----------
 async function load() {
-  const r = await fetch('data/db.json');
+  const r = await fetch(fleetOf()[2]);
+  if (!r.ok) throw new Error('không tải được dữ liệu ' + fleetOf()[1]);
   DB = await r.json();
+  AB = DB.meta.kind === 'airbus';
+  byId.clear();
   for (const it of DB.mel) {
     byId.set(it.id, it);
+    if (AB) {
+      // Airbus: item title + dispatch condition ("21-52-01D Air Conditioning Pack / With speedbrakes available")
+      it.base = it.tp[0][0];
+      it.title = it.tp[0][1].replace(/\s+/g, ' ').trim();
+      it.sub = ((it.tp[1] || [])[1] || '').trim();
+      it.path = it.tp.map(x => x[1]).join(' › ') + (it.star ? ' (*)' : '');
+      it._d = digits(it.n);
+      it._t = fold(it.tp.map(x => x[1]).join(' ') + ' ' + (it.grp || []).map(x => x[1]).join(' '));
+      it._b = fold(['remarks', 'maint', 'ops'].flatMap(k => (it[k] || []).map(b => b[1])).join(' '));
+      it.ata = it.n.slice(0, 2);
+      continue;
+    }
+    it.base = it.n.slice(0, 8);
     // readable title: drop tail lists, fold effectivity-only levels (787-9, Applicable to...) into the parent title
     const clean = t => t.replace(/\(?\s*Applicable to:?[^)]*\)?/gi, '').replace(/\((?:787-\d+:?\s*)?VN-[^)]*\)?/g, '').replace(/\s+/g, ' ').trim();
     const isVar = t => !t || /^787-\d/.test(t) || /^For\b/.test(t);
@@ -42,13 +68,14 @@ async function load() {
     it._b = fold(['remarks', 'maint', 'ops', 'ops_note', 'maint_note'].flatMap(k => (it[k] || []).map(b => b[1])).join(' '));
     it.ata = it.n.slice(0, 2);
   }
-  for (const e of DB.eicas) e._m = fold(e.m);
+  for (const e of DB.eicas) { e._m = fold(e.m); if (!e.eff) e.eff = []; }
   for (const c of DB.cdl) { c._d = digits(c.n); c._t = fold(c.t); c._b = fold(c.b.map(b => b[1]).join(' ')); }
   addNefSynth();
   for (const n of DB.nef) { n._t = fold(n.id + ' ' + n.t); n._b = fold(n.v.map(v => v.remark).join(' ')); }
   for (const p of DB.pmm) { p._t = fold([p.id, p.pn, p.t, p.pos].join(' ')); }
   // reverse EICAS index
   DB.eicasByItem = new Map();
+  setTabs();
   for (const e of DB.eicas) for (const i of e.i) {
     if (!/^\d/.test(i)) continue;
     if (!DB.eicasByItem.has(i)) DB.eicasByItem.set(i, []);
@@ -70,24 +97,26 @@ function addNefSynth() {
 }
 
 // ---------- document revisions (editable by the user, used in ETL syntax) ----------
-const REV_KEYS = [['MEL', 'MEL'], ['AMM', 'AMM'], ['NEF', 'NEF'], ['CDL', 'CDL'], ['PMM', 'Placard (PMM)']];
+const REV_KEYS0 = [['MEL', 'MEL'], ['AMM', 'AMM'], ['NEF', 'NEF'], ['CDL', 'CDL'], ['PMM', 'Placard (PMM)']];
+const REV_KEYS = () => REV_KEYS0.filter(([k]) => k in DB.meta.rev);
+// REVs typed by the user, kept per fleet (MEL / AMM differ between B787, A321 and A350)
+function revStore() { try { return JSON.parse(store.get(fk('revs'), '{}')) || {}; } catch (e) { return {}; } }
 function revs() {
-  let o = {}; try { o = JSON.parse(store.get('revs', '{}')) || {}; } catch (e) { }
-  const r = { ...DB.meta.rev, ...o };
-  if (!r.AMM) r.AMM = store.get('ammRev', '');
+  const r = { ...DB.meta.rev, ...revStore() };
+  if (!r.AMM && S.fleet === 'b787') r.AMM = store.get('ammRev', '');
   return r;
 }
 const REV = k => String(revs()[k] || '').trim();
-function setRevs(o) { store.set('revs', JSON.stringify(o)); renderRevBtn(); }
+function setRevs(o) { store.set(fk('revs'), JSON.stringify(o)); renderRevBtn(); }
 function renderRevBtn() {
   const r = revs();
-  $('#revBtn').innerHTML = `<span class="rv-long">${REV_KEYS.map(([k, l]) => `${k === 'PMM' ? 'Placard' : k} <b>${esc(r[k] || '–')}</b>`).join(' · ')}</span><span class="rv-short">REV</span>`;
+  $('#revBtn').innerHTML = `<span class="rv-long">${REV_KEYS().map(([k, l]) => `${k === 'PMM' ? 'Placard' : k} <b>${esc(r[k] || '–')}</b>`).join(' · ')}</span><span class="rv-short">REV</span>`;
 }
 function openRevPanel() {
   const r = revs(), d = DB.meta.rev, p = $('#revPanel');
-  p.innerHTML = `<div class="rv-card" role="dialog" aria-label="Revision tài liệu"><b>Revision tài liệu</b>
-    <p class="hint">Số REV ở đây được ghi vào syntax ETL (REF MEL: … REV10A, AMM DDG … REV173). Sửa khi công ty dùng revision mới.</p>
-    ${REV_KEYS.map(([k, l]) => `<label>${l}<input data-rv="${k}" value="${esc(r[k] || '')}" autocapitalize="characters" placeholder="${k === 'AMM' ? 'VD: 173' : ''}">
+  p.innerHTML = `<div class="rv-card" role="dialog" aria-label="Revision tài liệu"><b>Revision tài liệu ${esc(DB.meta.label || 'B787')}</b>
+    <p class="hint">Số REV ở đây được ghi vào syntax ETL (REF MEL: … REV${esc(d.MEL)}, MAINT PROC: … AMM … REV…). Mỗi dòng tàu lưu REV riêng. Sửa khi công ty dùng revision mới.</p>
+    ${REV_KEYS().map(([k, l]) => `<label>${l}<input data-rv="${k}" value="${esc(r[k] || '')}" autocapitalize="characters" placeholder="${k === 'AMM' ? 'VD: 173' : ''}">
       <span class="hint">${d[k] ? `Theo dữ liệu app: ${esc(d[k])}` : 'Nhập REV AMM đang dùng'}</span></label>`).join('')}
     <p class="hint">Lưu ý: đổi số REV chỉ đổi phần ghi trong syntax. Khi có MEL/NEF/PMM bản mới, nội dung app cần được cập nhật lại từ file mới.</p>
     <div class="row"><button class="btn pri" type="button" data-rvsave>Lưu</button><button class="btn" type="button" data-rvreset>Khôi phục mặc định</button><button class="btn" type="button" data-rvclose>Đóng</button></div></div>`;
@@ -153,7 +182,16 @@ function search(q, filter) {
 
 
 // ---------- navigation model ----------
-const TABS = [['mel', 'MEL'], ['eicas', 'EICAS'], ['cdl', 'CDL'], ['nef', 'NEF'], ['pmm', 'Placard']];
+const TABS0 = [['mel', 'MEL'], ['eicas', 'EICAS'], ['cdl', 'CDL'], ['nef', 'NEF'], ['pmm', 'Placard']];
+let TABS = TABS0, FILTERS = [];
+// name of the alert list: EICAS (B787), ECAM alerts (A321), dispatch messages (A350)
+const EVN = () => !AB ? 'EICAS' : DB.meta.name === 'A350' ? 'Dispatch msg' : 'ECAM';
+const EVNL = () => !AB ? 'EICAS message' : DB.meta.name === 'A350' ? 'Dispatch message' : 'ECAM alert';
+function setTabs() {
+  TABS = TABS0.filter(([k]) => k !== 'cdl' || DB.cdl.length).map(([k, l]) => [k, k === 'eicas' ? EVN() : l]);
+  FILTERS = [['all', 'Tất cả'], ...TABS];
+}
+const EVK = { ECAM: 'ECAM', DM: 'Dispatch msg', CO: 'Crew obs' };
 const NEF_CAT = { FLD: 'Flight deck', CAB: 'Cabin general', SEA: 'Seat', GAL: 'Galley', LAV: 'Lavatory', IFE: 'IFE', CAR: 'Cargo compartment', CRA: 'Crew rest area', MIS: 'Miscellaneous', PLA: 'Placard / marking' };
 const enc = encodeURIComponent;
 const idOf = (k, o) => k === 'eicas' ? o.m : k === 'cdl' ? o.n : o.id;
@@ -197,7 +235,7 @@ const catBadge = c => `<span class="badge cat-${esc(c)}">CAT ${esc(c)}</span>`;
 const procBadges = p => (p || '').split(' ').filter(Boolean).map(x => `<span class="badge ${x === '(M)' ? 'pm' : 'po'}">${esc(x)}</span>`).join(' ');
 function linkify(s) {
   let h = esc(s);
-  h = h.replace(/(M?MEL items?|item|items|M?MEL)\s+((?:\d\d-\d\d-\d\d(?:-\d\d)*[A-Z]?)(?:(?:,\s*(?:or\s+|and\s+)?|\s+or\s+|\s+and\s+)\d\d-\d\d-\d\d(?:-\d\d)*[A-Z]?)*)/g,
+  h = h.replace(/(M?MEL items?|[Ii]tems?|M?MEL)\s+((?:\d\d-\d\d-\d\d(?:-\d\d)*[A-Z]?)(?:(?:,\s*(?:or\s+|and\s+)?|\s+or\s+|\s+and\s+)\d\d-\d\d-\d\d(?:-\d\d)*[A-Z]?)*)/g,
     (m, w, list) => w + ' ' + list.replace(/\d\d-\d\d-\d\d(?:-\d\d)*[A-Z]?/g, n => `<a href="#/find/${n}">${n}</a>`));
   return h;
 }
@@ -219,7 +257,10 @@ function blocks(arr, hlRx) {
     const tc = tailLine(t); if (tc) cls.push(tc);
     let h;
     const ss = sentences(t);
-    if (ss.some(relMust)) {
+    if (AB && REL_AB.test(t)) {
+      if (CONS_INOP.test(t)) { cls.push('relreq'); h = linkify(t); }
+      else h = ss.map(x => REL_AB.test(x) ? `<span class="relmay">${linkify(x)}</span>` : linkify(x)).join(' ');
+    } else if (ss.some(relMust)) {
       // a NOTE about a related MEL item turns red as a whole, otherwise only the sentence that requires it
       if (/^\*?\*?NOTE/.test(t) || ss.length <= 2) { cls.push('relreq'); h = linkify(t); }
       else h = ss.map(x => relMust(x) ? `<span class="relreq">${linkify(x)}</span>` : linkify(x)).join(' ');
@@ -237,8 +278,15 @@ function row(k, o, h, src) {
     const a = applies(o); const r = o.rows[0] || {};
     const parent = o.sub;
     return `<a class="res ${a === false ? 'na' : ''}" data-key="${esc(key)}" href="${h}">
-      <div class="top">${tag}<span class="num">${esc(o.n)}</span>${catBadge(r.cat)} ${procBadges(r.proc)}${a === false ? ' <span class="badge cat-A">Không áp dụng</span>' : ''}</div>
+      <div class="top">${tag}<span class="num">${esc(o.n)}</span>${catBadge(r.cat)} ${procBadges(r.proc)}${o.tdu ? ' <span class="badge tmp" title="Temporary DU (TDU) của bản TMP">TMP</span>' : ''}${a === false ? ' <span class="badge cat-A">Không áp dụng</span>' : ''}</div>
       <div class="ttl">${esc(o.title)}</div>${parent ? `<div class="sub">${esc(short(parent, 110))}</div>` : ''}</a>`;
+  }
+  if (k === 'eicas' && AB) {
+    const lv = DB.eicas.filter(e => e.m === o.m);
+    const its = [...new Set(lv.flatMap(e => e.i))];
+    const cond = [...new Set(lv.flatMap(e => e.rows.map(r => r[1])))].filter(c => !/\d\d-\d\d-\d\d/.test(c));
+    return `<a class="res" data-key="${esc(key)}" href="${h}"><div class="top">${tag}${[...new Set(lv.map(e => e.l))].map(l => `<span class="badge lv-${l}">${EVK[l] || l}</span>`).join(' ')}</div>
+      <div class="ttl mono">${esc(o.m)}</div><div class="sub">${its.length ? 'MEL: ' + its.map(i => `<span class="num">${esc(i)}</span>`).join(', ') : ''}${its.length && cond.length ? ' · ' : ''}${esc(cond.slice(0, 2).join(' / '))}</div></a>`;
   }
   if (k === 'eicas') {
     const lv = DB.eicas.filter(e => e.m === o.m);
@@ -278,7 +326,7 @@ function renderTabs(active) {
   $('#tabs').innerHTML = TABS.map(([k, l]) => `<a class="tab ${active === k ? 'on' : ''}" href="#/${k}${S.last[k] ? '/' + enc(S.last[k]) : ''}">${l}</a>`).join('');
 }
 function renderA(k, g) {
-  const key = 'A:' + k + ':' + S.tail + ':' + S.hideNA;
+  const key = 'A:' + S.fleet + ':' + k + ':' + S.tail + ':' + S.hideNA;
   if (cache.A !== key) {
     const name = TABS.find(t => t[0] === k)[1];
     const hint = { mel: 'Chọn ATA', eicas: 'Chọn chữ cái đầu', cdl: 'Chọn ATA', nef: 'Chọn nhóm', pmm: 'Chọn vị trí' }[k];
@@ -291,10 +339,10 @@ function renderA(k, g) {
   A().querySelectorAll('[data-g]').forEach(a => a.classList.toggle('on', a.dataset.g === g));
 }
 function renderB(k, g, sel) {
-  const key = 'B:' + k + ':' + g + ':' + S.tail + ':' + S.hideNA;
+  const key = 'B:' + S.fleet + ':' + k + ':' + g + ':' + S.tail + ':' + S.hideNA;
   if (cache.B !== key) {
     if (!g) {
-      B().innerHTML = `<div class="empty">← ${{ mel: 'Chọn một ATA', eicas: 'Chọn chữ cái đầu của message', cdl: 'Chọn một ATA', nef: 'Chọn một nhóm NEF', pmm: 'Chọn vị trí placard' }[k]} ở cột bên trái</div>`;
+      B().innerHTML = `<div class="empty">← ${{ mel: 'Chọn một ATA', eicas: `Chọn chữ cái đầu của ${EVNL()}`, cdl: 'Chọn một ATA', nef: 'Chọn một nhóm NEF', pmm: 'Chọn vị trí placard' }[k]} ở cột bên trái</div>`;
     } else {
       const arr = itemsIn(k, g);
       B().innerHTML = `<div class="phead b-head"><a class="back sm-back" href="#/${k}">‹ ${TABS.find(t => t[0] === k)[1]}</a><a class="back md-back" href="#/${k}/${enc(g)}">‹ ${TABS.find(t => t[0] === k)[1]}</a>
@@ -322,17 +370,16 @@ function renderC(k, id) {
   S.seen = k + ':' + id;
 }
 function renderCEmpty() {
-  const recent = JSON.parse(store.get('recent', '[]')).map(id => byId.get(id)).filter(Boolean);
+  const recent = JSON.parse(store.get(fk('recent'), '[]')).map(id => byId.get(id)).filter(Boolean);
   C().innerHTML = `<div class="cbody">
-    <h1 class="item">Tra cứu MEL B787</h1>
-    <p class="muted">Chọn nhóm ở cột trái, chọn mục ở cột giữa. Hoặc gõ vào ô tìm kiếm phía trên: số mục ("21-51"), tên hệ thống ("recirc fan") hoặc EICAS message.</p>
+    <h1 class="item">Tra cứu MEL ${esc(DB.meta.label || 'B787')}</h1>
+    <p class="muted">Chọn nhóm ở cột trái, chọn mục ở cột giữa. Hoặc gõ vào ô tìm kiếm phía trên: số mục ("21-51"), tên hệ thống (${AB ? '"pack", "fuel pump"' : '"recirc fan"'}) hoặc ${EVNL()}. Đổi dòng tàu (B787 / A321 / A350) ở ô bên cạnh chữ MEL trên cùng.</p>
     ${recent.length ? `<h3>Xem gần đây</h3>${recent.map(o => row('mel', o, href('mel', o))).join('')}` : ''}
     <p class="hint">${esc(DB.meta.docs.MEL)}. Tài liệu gốc luôn là căn cứ cuối cùng.</p></div>`;
 }
 const notFound = x => `<div class="cbody"><div class="card">Không tìm thấy "${esc(x)}". <a href="#/">Về trang chủ</a></div></div>`;
 
 // ---------- search mode ----------
-const FILTERS = [['all', 'Tất cả'], ['mel', 'MEL'], ['eicas', 'EICAS'], ['cdl', 'CDL'], ['nef', 'NEF'], ['pmm', 'Placard']];
 const naNote = n => n ? `<div class="hint pad na-note">Đã ẩn ${n} mục MEL không áp dụng cho ${esc(S.tail)}. <a href="#" data-showna>Hiện</a></div>` : '';
 function renderSearch(filter, item) {
   S.mode = 'search'; S.filter = filter;
@@ -346,29 +393,29 @@ function renderSearch(filter, item) {
   B().innerHTML = paneHead(`Tìm "${esc(S.q)}" <span class="muted">(${res.length}${res.length === 150 ? '+' : ''})</span>`) +
     `<div class="chips sm-only">${FILTERS.map(([f, l]) => `<a class="chip ${f === filter ? 'on' : ''}" href="${fhref(f)}">${l} ${cnt(f)}</a>`).join('')}</div>` +
     (res.length ? `<div class="rlist">${res.map(r => row(r.k, r.o, `#/search/${filter}/${r.k}/${enc(idOf(r.k, r.o))}?q=${enc(S.q)}`, true)).join('')}</div>`
-      : `<div class="empty">Không tìm thấy. Thử từ khóa tiếng Anh như trong MEL (ví dụ "pack", "brake", "recirc") hoặc số ATA ("21-51").</div>`)
+      : `<div class="empty">Không tìm thấy trong MEL ${esc(DB.meta.label || 'B787')}. Thử từ khóa tiếng Anh như trong MEL (ví dụ "pack", "brake", "fuel pump") hoặc số ATA ("21-51").</div>`)
     + naNote(all0.length - all.length);
   cache.A = cache.B = null;
-  A()._key = 'SA:' + filter + ':' + S.q;
-  B()._key = 'SB:' + filter + ':' + S.q + ':' + S.tail + ':' + S.hideNA;
+  A()._key = 'SA:' + S.fleet + ':' + filter + ':' + S.q;
+  B()._key = 'SB:' + S.fleet + ':' + filter + ':' + S.q + ':' + S.tail + ':' + S.hideNA;
   if (item) { renderC(item.k, item.id); markSel(item.k + ':' + item.id); setDepth(2); }
   else { markSel(null); renderCEmpty(); setDepth(1); }
 }
 
 // ---------- detail views ----------
 function detailMel(it) {
-  const rec = JSON.parse(store.get('recent', '[]')).filter(x => x !== it.id); rec.unshift(it.id);
-  store.set('recent', JSON.stringify(rec.slice(0, 8)));
+  const rec = JSON.parse(store.get(fk('recent'), '[]')).filter(x => x !== it.id); rec.unshift(it.id);
+  store.set(fk('recent'), JSON.stringify(rec.slice(0, 8)));
   const a = applies(it);
   const r0 = it.rows[0] || {};
-  const star = /\(\*\)/.test(it.path);
+  const star = it.star || /\(\*\)/.test(it.path);
   const ap = a === true ? `<div class="applic ok">✓ Áp dụng cho ${esc(S.tail)} (${tailType(S.tail)})</div>`
     : a === false ? `<div class="applic bad">✕ KHÔNG áp dụng cho ${esc(S.tail)}. Mục này chỉ cho: ${esc(it.eff.join(', '))}</div>`
     : it.eff.length ? `<div class="applic all">Áp dụng cho: ${esc(it.eff.join(', '))}</div>`
     : it.cfg ? `<div class="applic all">Áp dụng cho tàu có cấu hình: <b>${esc(it.cfg)}</b>. MEL không ghi số tàu, kiểm tra cấu hình tàu.</div>`
-    : `<div class="applic all">Áp dụng cho toàn đội B787${S.tail ? '' : ' (chọn số tàu ở góc trên để kiểm tra hiệu lực)'}</div>`;
+    : `<div class="applic all">Áp dụng cho toàn đội ${esc(DB.meta.label || 'B787')}${S.tail ? '' : ' (chọn số tàu ở góc trên để kiểm tra hiệu lực)'}</div>`;
   const effNote = it.eff_from ? `<div class="hint">MEL chỉ ghi "787-${esc(it.eff_from)}" cho mục này; số tàu lấy theo các mục cùng nhóm.</div>` : '';
-  const siblings = DB.mel.filter(o => o.n.slice(0, 8) === it.n.slice(0, 8) && o.id !== it.id && !hiddenNA(o));
+  const siblings = DB.mel.filter(o => (AB ? o.base === it.base : o.n.slice(0, 8) === it.n.slice(0, 8)) && o.id !== it.id && !hiddenNA(o));
   const evU = relatedEicas(it);
   const due = dueBox(it);
   const ecfg = etlCfgMel(it, evU, due.a);
@@ -379,7 +426,7 @@ function detailMel(it) {
   };
   const relLi = r => `<li>${r.nums.map(n => `<a href="#/find/${n}">${n}</a>`).join(r.one ? ' hoặc ' : ', ')}${relSub(r)}${r.kind === 'cond' ? ` <span class="small">· Điều kiện: ${esc(r.cond)}</span>` : ''}</li>`;
   const relReq = ecfg.rel.filter(r => !r.allNA && r.kind === 'req'), relCond = ecfg.rel.filter(r => !r.allNA && r.kind === 'cond');
-  const relBanner = (relReq.length ? `<div class="note relnote">⚠ <b>Phải dispatch kèm MEL liên quan</b><ul>${relReq.map(relLi).join('')}</ul>Mở phần Tạo syntax ETL ngay bên dưới để raise kèm.</div>` : '')
+  const relBanner = (relReq.length ? `<div class="note relnote">⚠ <b>${AB ? 'Phải raise kèm MEL liên quan (thiết bị bị coi là không hoạt động, MEL 00-06)' : 'Phải dispatch kèm MEL liên quan'}</b><ul>${relReq.map(relLi).join('')}</ul>Mở phần Tạo syntax ETL ngay bên dưới để raise kèm.</div>` : '')
     + (relCond.length ? `<div class="note relmaynote">⚠ <b>Có thể phải raise kèm MEL liên quan</b> (chỉ khi đúng điều kiện)<ul>${relCond.map(relLi).join('')}</ul></div>` : '');
   const hlRx = due.a ? new RegExp(due.a.phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') : null;
   // per-aircraft numbers (e.g. "Number installed: 10 - Applicable to ... / 9 - Applicable to ...")
@@ -392,21 +439,22 @@ function detailMel(it) {
   };
   const tnTable = tn.length ? `<div class="card tn"><b>Số lượng theo tàu</b><table class="t">${tn.map(g => `<tr class="${myG === g ? 'me' : ''}">
       <td class="nowrap">${g.inst ? 'Lắp: <b>' + esc(g.inst) + '</b>' : ''}${g.req ? 'Cần: <b>' + esc(g.req) + '</b>' : ''}</td><td>${esc(g.tails.join(', '))}</td></tr>`).join('')}</table></div>` : '';
-  const tbl = `<table class="meltbl"><thead><tr><th>Interval</th><th>Installed</th><th>Required</th><th>Procedure</th></tr></thead><tbody>`
-    + it.rows.map(r => `<tr><td class="cat-t cat-t-${esc(r.cat)}">${esc(r.cat)}</td><td>${numCell(r, 'inst')}</td><td>${numCell(r, 'req')}</td><td class="proc-t">${esc(r.proc || '') || '–'}</td></tr>`
+  const tbl = `<table class="meltbl"><thead><tr><th>${AB ? 'Repair interval' : 'Interval'}</th><th>Installed</th><th>Required</th>${AB ? '<th>Placard</th>' : ''}<th>Procedure</th></tr></thead><tbody>`
+    + it.rows.map(r => `<tr><td class="cat-t cat-t-${esc(r.cat)}">${esc(r.cat)}</td><td>${numCell(r, 'inst')}</td><td>${numCell(r, 'req')}</td>${AB ? `<td>${esc(r.plac || '–')}</td>` : ''}<td class="proc-t">${esc(r.proc || '') || '–'}</td></tr>`
       + (r.placard ? `<tr class="plac"><td colspan="4">Placard: <b>${esc(r.placard)}</b></td></tr>` : '')).join('') + `</tbody></table>`;
   // remarks, (M) and (O) in one collapsible block, laid out like the MEL page (dash line after remarks, underlined headings)
   const part = (k, cls) => it[k] && it[k].length ? blocks(it[k], cls === 'rem' ? hlRx : null) : '';
   const tail = [['maint', 'MAINTENANCE (M)'], ['maint_note', 'MAINTENANCE NOTE'], ['ops', 'OPERATIONS (O)'], ['ops_note', 'OPERATIONS NOTE']]
-    .filter(([k]) => (it[k] || []).length).map(([k, h]) => `<h4 class="mb-h">${h}</h4>${part(k, k[0])}`);
+    .filter(([k]) => (it[k] || []).length).map(([k, h]) => `<h4 class="mb-h">${h}${k === 'ops' && it.mo_pg && S.hasPdf ? ` <button type="button" class="btn sm pgbtn" data-pg="${it.mo_pg}">📄 Trang gốc OPS tr. ${it.mo_pg}</button>` : ''}</h4>${part(k, k[0])}`);
   const hasRem = !!(it.remarks && it.remarks.length);
   const parts = [hasRem ? `<div class="mb-rem">${part('remarks', 'rem')}</div>` : '', hasRem && tail.length ? '<div class="mb-sep"></div>' : '', ...tail];
   const names = [hasRem ? 'ĐIỀU KIỆN' : '', (it.maint || []).length ? 'MAINTENANCE (M)' : (it.maint_note || []).length ? 'MAINTENANCE NOTE' : '',
     (it.ops || []).length ? 'OPERATIONS (O)' : (it.ops_note || []).length ? 'OPERATIONS NOTE' : ''].filter(Boolean);
   const melBody = names.length ? `<details class="sec melbody" data-sec="all"${store.get('melBodyOpen', '') === '1' ? ' open' : ''}><summary><h2>${names.join(' · ')}</h2></summary><div class="body">${parts.join('')}</div></details>` : '';
   const html = `
-    ${it.tp.length > 1 ? `<div class="crumb">${it.tp.slice(0, -1).map(x => `<span class="mono">${esc(x[0])}</span> ${esc(x[1])}`).join('<br>')}</div>` : ''}
-    <div class="ihead"><h1 class="item"><span class="num">${esc(it.n)}${it.sec === 'EEL' ? ' · EEL (Section 4)' : ''}</span>${esc(it.title)}</h1>
+    ${AB ? (it.grp ? `<div class="crumb">${it.grp.map(x => `<span class="mono">${esc(x[0])}</span> ${esc(x[1])}`).join('<br>')}</div>` : '')
+      : it.tp.length > 1 ? `<div class="crumb">${it.tp.slice(0, -1).map(x => `<span class="mono">${esc(x[0])}</span> ${esc(x[1])}`).join('<br>')}</div>` : ''}
+    <div class="ihead"><h1 class="item"><span class="num">${esc(it.n)}${it.sec === 'EEL' ? (AB ? ' · Supplement (EEL)' : ' · EEL (Section 4)') : ''}${it.tdu ? ' · TMP (TDU)' : ''}</span>${esc(it.title)}${AB && it.sub ? `<span class="subt">${esc(it.sub)}</span>` : ''}</h1>
       ${S.hasPdf ? `<button class="btn pri pdfbtn" id="openPdf" title="Xem trang gốc MEL"><span>📄 Trang gốc</span><small>tr. ${it.pg}</small></button>` : `<span class="pdfbtn off"><span>Trang gốc</span><small>tr. ${it.pg}</small></span>`}</div>
     ${ap}${effNote}
     ${tbl}
@@ -417,17 +465,38 @@ function detailMel(it) {
     ${etl.html}
     ${melBody}
     ${due.html}
-    ${evU.length ? `<h3>EICAS message liên quan</h3>${evU.map(o => row('eicas', o, href('eicas', o))).join('')}` : ''}
+    ${evU.length ? `<h3>${EVNL()} liên quan</h3>${evU.map(o => row('eicas', o, href('eicas', o))).join('')}` : ''}
     ${siblings.length ? `<h3>Các mục cùng nhóm</h3>${siblings.map(o => row('mel', o, href('mel', o))).join('')}` : ''}
-    <p class="hint">Trang ${it.pgs.join(', ')} · hiệu lực trang ${esc(it.dt || '')}</p>`;
+    <p class="hint">Trang ${it.pgs.join(', ')}${it.mo_pg ? ` · thủ tục OPS trang ${it.mo_pg}` : ''} · hiệu lực ${esc(it.dt || '')}</p>`;
   return { html, after() {
     due.after(); etl.after();
     const mb = C().querySelector('details.melbody'); if (mb) mb.addEventListener('toggle', () => store.set('melBodyOpen', mb.open ? '1' : ''));
     const b = $('#openPdf'); if (b) b.onclick = () => openPdf(it.pg);
+    C().querySelectorAll('[data-pg]').forEach(x => x.onclick = e => { e.preventDefault(); e.stopPropagation(); openPdf(+x.dataset.pg); });
     if (document.body.classList.contains('docked') && !$('#pdfModal').hidden) openPdf(it.pg);
   } };
 }
+function detailEicasAB(o) {
+  const recs = DB.eicas.filter(e => e.m === o.m);
+  let hid = 0;
+  const parts = recs.map(e => {
+    const a = S.tail && e.eff.length ? e.eff.includes(S.tail) : null;
+    if (a === false && S.hideNA && recs.length > 1) { hid++; return ''; }
+    const ap = a === true ? `<div class="applic ok">✓ Áp dụng cho ${esc(S.tail)}</div>` : a === false ? `<div class="applic bad">✕ Không áp dụng cho ${esc(S.tail)}. Chỉ cho: ${esc(e.eff.join(', '))}</div>`
+      : e.eff.length ? `<div class="applic all">Áp dụng cho: ${esc(e.eff.join(', '))}</div>` : '';
+    const tbl = `<table class="meltbl me"><thead><tr><th>Aircraft status</th><th>Condition of dispatch</th></tr></thead><tbody>${e.rows.map(r =>
+      `<tr><td>${r[0] && r[0] !== 'NIL' ? esc(r[0]) : '–'}</td><td class="${/NO DISPATCH/.test(r[1]) ? 'nodisp' : ''}">${linkify(r[1])}</td></tr>`).join('')}</tbody></table>`;
+    const its = e.i.flatMap(i => DB.mel.filter(x => (x.n === i || x.base === i || x.base.startsWith(i + '-')) && !hiddenNA(x)));
+    const syms = alts(evSym(e));
+    const q = syms.length === 1 ? '?sym=' + enc(syms[0]) : '';
+    return `${ap}${tbl}${its.length ? `<h3>Mục MEL</h3>${its.map(x => row('mel', x, href('mel', x) + q)).join('')}` : ''}<p class="hint">Trang ${e.pg}${e.dt ? ' · hiệu lực ' + esc(e.dt) : ''}</p>`;
+  }).join('<hr class="sep">');
+  return { html: `<h1 class="item"><span class="num">${esc(EVNL())}</span><span class="mono">${esc(o.m)}</span></h1>${parts}
+    ${hid ? `<div class="hint">Đã ẩn ${hid} phiên bản không áp dụng cho ${esc(S.tail)}.</div>` : ''}
+    <p class="hint">Mở mục MEL ở trên để xem điều kiện và tạo syntax ETL.</p>` };
+}
 function detailEicas(o) {
+  if (AB) return detailEicasAB(o);
   const rows = DB.eicas.filter(e => e.m === o.m);
   const parts = rows.map(e => {
     const lst = e.i.map(i => {
@@ -485,18 +554,20 @@ function viewInfo() {
   C().innerHTML = `<div class="c-back">${paneHead('', '#/', 'Trang chủ')}</div><div class="cbody"><h1 class="item">Thông tin & quy tắc</h1>
     <div class="card"><b>Dữ liệu</b><br>${Object.entries(DB.meta.docs).map(([k, v]) => `${k}: ${esc(v)}`).join('<br>')}<br><span class="muted">Cập nhật app: ${DB.meta.built}</span></div>
     <div class="card" id="offline">Đang kiểm tra trạng thái offline…</div>
-    <div class="card"><b>Repair category (MEL Section 2, định nghĩa 26)</b>
+    <div class="card"><b>Repair ${AB ? 'interval (MEL MI-00-04)' : 'category (MEL Section 2, định nghĩa 26)'}</b>
     <table class="t"><tr><td>${catBadge('A')}</td><td>Theo hạn ghi trong Remarks của từng mục.</td></tr>
     <tr><td>${catBadge('B')}</td><td>3 ngày lịch liên tiếp (72 giờ), không tính ngày phát hiện.</td></tr>
     <tr><td>${catBadge('C')}</td><td>10 ngày lịch liên tiếp (240 giờ), không tính ngày phát hiện.</td></tr>
     <tr><td>${catBadge('D')}</td><td>120 ngày lịch liên tiếp, không tính ngày phát hiện.</td></tr></table>
     <p>Ngày lịch tính theo UTC (00:01 đến 23:59 UTC). Ví dụ CAT C ghi nhận 10:00 ngày 26/1: hết hạn nửa đêm 5/2.</p>
     <p>Gia hạn một lần 50% cho CAT B, C. Không gia hạn CAT A, D và các mục ATA 22, 24, 27, 34.</p>
-    <p>Tối đa 4 mục MEL có (O) cùng lúc. (*) = MEL Judgment by PIC theo FOM 8.6.</p></div>
+    <p>Tối đa 4 mục MEL có (O) cùng lúc. (*) = MEL Judgment by PIC theo FOM 8.6.</p>
+    ${AB ? '<p>Airbus: thiết bị "considered inoperative" phải được ghi (raise) kèm và áp dụng điều kiện, (o), (m) của mục đó; hạn sửa lấy hạn ngắn hơn (MEL 00-06). Mục có nhãn TMP là Temporary DU của bản TMP, thay thế DU gốc cho các tàu được liệt kê.</p>' : ''}</div>
     <div class="card"><b>Syntax ETL (theo file Syntax, MME 3.61, NEF 2.1, QN-2025-41, QN-2025-55)</b>
     <table class="t"><tr><td class="nowrap"><b>ADD B</b></td><td>Theo MEL (hạn theo CAT), CDL (06 tháng ban đầu), tài liệu phê duyệt khác (AMM…).</td></tr>
     <tr><td class="nowrap"><b>ADD C</b></td><td>Theo NEF: 09 tháng. Chưa có trong NEF mà trả lời KHÔNG cả 6 câu hỏi: NEF-XXX-00, 09 tháng. Placard Other: NEF-PLA-02 (30 ngày), placard đánh số panel: NEF-PLA-01 (09 tháng).</td></tr>
     <tr><td class="nowrap"><b>Placard</b></td><td>Essential hỏng/mất: MEL 11-01-50A/B. Essential chỉ hư bề ngoài (vẫn đọc rõ): NEF.</td></tr>
+    ${AB ? '<tr><td class="nowrap"><b>MAINT PROC</b></td><td>Airbus: số AMM task lấy từ mục Reference(s) của MEL (ví dụ C/O I.A.W AMM 21-51-00-040-002 REV… > SATIS).</td></tr>' : ''}
     <tr><td class="nowrap"><b>Lý do defer</b></td><td>Thiếu thời gian, phụ tùng, dụng cụ/tài liệu hoặc nhân lực (MME 3.61.6.1).</td></tr></table>
     <p>Mỗi hạn chế khai thác (OPS LIMIT) được tách thành một ADD liên kết "REF ADD B …". Hạn tháng tính từ ngày phát hiện (UTC) cộng số tháng.</p></div>
     <div class="card"><b>Cài lên màn hình chính</b><br>iPad/iPhone (Safari): nút Chia sẻ → "Thêm vào MH chính".<br>Android/PC (Chrome, Edge): menu → "Cài đặt ứng dụng".</div>
@@ -506,10 +577,12 @@ function viewInfo() {
 async function offlineStatus() {
   const el = $('#offline'); if (!el) return;
   if (!('caches' in window) || !S.hasPdf) { el.textContent = 'Bản xem thử: chưa có chế độ offline và trang gốc PDF. Bản cài đặt chính thức sẽ có.'; return; }
-  const pdf = await caches.match('docs/MEL_B787.pdf');
-  el.innerHTML = `<b>Offline</b><br>Dữ liệu tra cứu: ${navigator.serviceWorker?.controller ? '✓ đã lưu' : 'đang lưu… (mở lại app một lần)'}<br>
-    File MEL gốc (15 MB): ${pdf ? '✓ đã lưu' : '<button class="btn" id="dlPdf">Tải để xem offline</button>'}`;
-  const b = $('#dlPdf'); if (b) b.onclick = async () => { b.disabled = true; b.textContent = 'Đang tải…'; await fetch('docs/MEL_B787.pdf'); offlineStatus(); };
+  const st = [];
+  for (const f of FLEETS) { const u = f[0] === 'b787' ? 'docs/MEL_B787.pdf' : `docs/MEL_${f[1]}.pdf`; st.push([f, u, await caches.match(u, { ignoreSearch: true })]); }
+  el.innerHTML = `<b>Offline</b><br>Dữ liệu tra cứu (cả 3 dòng tàu): ${navigator.serviceWorker?.controller ? '✓ đã lưu' : 'đang lưu… (mở lại app một lần)'}<br>
+    ${st.map(([f, u, hit]) => `File MEL gốc ${f[1]} (${f[3]} MB): ${hit ? '✓ đã lưu' : `<button class="btn" data-dl="${u}">Tải để xem offline</button>`}`).join('<br>')}
+    <div class="hint">File gốc của dòng tàu đang chọn được tự tải ngầm. Dòng tàu khác: bấm Tải nếu cần xem offline.</div>`;
+  el.querySelectorAll('[data-dl]').forEach(b => b.onclick = async () => { b.disabled = true; b.textContent = 'Đang tải…'; try { await fetch(b.dataset.dl); } catch (e) { } offlineStatus(); });
 }
 function parseCatA(it) {
   const txt = ['remarks', 'ops', 'maint'].flatMap(k => (it[k] || []).map(b => b[1])).join(' ');
@@ -582,9 +655,23 @@ const symOv = (k, id) => (DB.symov && DB.symov[k] && DB.symov[k][id]) || null;
 const etlWhenList = () => (DB.symov && DB.symov.when && DB.symov.when.length ? DB.symov.when : ETL_WHEN0);
 const ETL_REASONS = ['NIL TIME', 'LACK OF TIME', 'NIL SPARE', 'NIL TOOL', 'NIL MANPOWER'];
 const MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-const EVL = { Status: 'STATUS', Advisory: 'ADVISORY', Caution: 'CAUTION', Warning: 'WARNING', Memo: 'MEMO', Comm: 'COMM' };
+const EVL = { Status: 'STATUS', Advisory: 'ADVISORY', Caution: 'CAUTION', Warning: 'WARNING', Memo: 'MEMO', Comm: 'COMM', ECAM: 'ECAM', DM: 'DISPATCH MSG' };
 const U = s => String(s || '').replace(/[’‘`]/g, "'").replace(/[“”]/g, '"').toUpperCase().replace(/\s+/g, ' ').trim();
-const evSym = e => `${EVL[e.l] || U(e.l)}: ${e.m}`;
+const evSym = e => e.l === 'CO' ? U(e.m) : `${EVL[e.l] || U(e.l)}: ${e.m}`;
+// Airbus alert names give both sides at once: "AIR PACK 1(2) FAULT" -> AIR PACK 1 FAULT / AIR PACK 2 FAULT (at most 6 variants)
+function alts(sym) {
+  const rx = /([A-Z0-9/]+)((?:\([A-Z0-9/]+\))+)/g, parts = []; let m, last = 0;
+  while ((m = rx.exec(sym))) {
+    const opts = [m[1], ...m[2].slice(1, -1).split(')(')];
+    if (opts.some(o => !o)) continue;
+    parts.push(sym.slice(last, m.index), opts); last = m.index + m[0].length;
+  }
+  if (!parts.length) return [sym];
+  parts.push(sym.slice(last));
+  let out = [''];
+  for (const p of parts) out = typeof p === 'string' ? out.map(o => o + p) : out.flatMap(o => p.map(x => o + x));
+  return out.length > 6 ? [sym] : out;
+}
 const fmtEtl = (d, f) => f === 'slash' ? fmtD(d) : `${pad(d.getUTCDate())}${MON[d.getUTCMonth()]}${String(d.getUTCFullYear()).slice(2)}`;
 const nowLocal = () => { const n = new Date(); return new Date(n.getTime() - n.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
 function addMonthsUTC(discLocal, n) {
@@ -601,11 +688,23 @@ function intervalCalc(txt) {
 }
 const stripMark = s => s.replace(/^\s*(?:\(?[a-zA-Z]\)|[a-zA-Z]\.|\d+\)|\d+\.)\s+/, '').trim();
 const sentences = t => t.split(/(?<=\.)\s+(?=[A-Z(])/);
-const LIM_KEY = /\b(EDTO|ETOPS|RVSM|RNP|CAT I{1,3}A?|CAT II|LVO|Autoland|icing|night|VMC|NM from the shore|maximum altitude|landing capability|must remain within|over-the-top)\b/i;
+const LIM_KEY = /\b(EDTO|ETOPS|RVSM|RNP|CAT I{1,3}A?|CAT II|LVO|Autoland|icing|night|VMC|NM from the shore|maximum altitude|flight altitude|landing capability|must remain within|over-the-top|one engine taxi)\b/i;
 const LIM_VERB = /\b(not|only|maximum|restricted|must remain|limited|prohibited)\b/i;
+// Airbus ops procedures can have several versions for different tails, each after an "Applicable to:" line: keep the selected tail's
+function opsFor(it) {
+  const ops = it.ops || [];
+  if (!AB || !S.tail) return ops;
+  let on = true; const out = [];
+  for (const b of ops) {
+    const m = /^Applicable to:\s*(.*)$/.exec(b[1]);
+    if (m) { on = m[1].startsWith('ALL') || m[1].includes(S.tail); continue; }
+    if (on) out.push(b);
+  }
+  return out;
+}
 function opsLimits(it) {
   const out = [];
-  for (const k of ['remarks', 'ops']) for (const [, t] of (it[k] || [])) for (let s of sentences(t)) {
+  for (const k of ['remarks', 'ops']) for (const [, t] of (k === 'ops' ? opsFor(it) : it[k] || [])) for (let s of sentences(t)) {
     s = stripMark(s).replace(/^.*?\bprovided(?: that)?:?\s+/i, '');
     s = stripMark(s).replace(/[,;]?\s*(?:and|or)\s*$/i, '').replace(/[.:,;\s]+$/, '');
     if (s.length < 8 || s.length > 140 || /^NOTE/i.test(s)) continue;
@@ -623,7 +722,7 @@ function repetitive(it) {
   let s = pick('maint', true); if (!s.length) s = pick('maint'); if (!s.length) s = pick('remarks');
   return [...new Set(s.map(U))].slice(0, 3).join('. ');
 }
-const shortT = t => String(t || '').split(/\s*[(:,]\s*/)[0].replace(/\.$/, '').trim();
+const shortT = t => String(t || '').replace(/\s*\[[^\]]*\]/g, '').split(/\s*[(:,]\s*/)[0].replace(/\.$/, '').trim();
 // related MEL items the airplane "must also be dispatched using" (raised together with the main item)
 const NUMRX = /\d\d-\d\d-\d\d(?:-\d\d)*[A-Z]?/g;
 const REL_ANY = /\bdispatch(?:ed)?\s+(?:using|per)\s+(?:the appropriate sub-item of\s+)?M?MEL(?:\s+items?)?\s+\d\d-\d\d/i;
@@ -640,8 +739,46 @@ function resolveMel(n) {
   return main.length ? main : all;
 }
 const COND_START = /^(?:NOTE\s*\d*:\s*)?(?:For|If|Following|When)\b/i;
+// Airbus: "... is considered inoperative. Refer to Item 21-52-01 Air Conditioning Pack" (MEL 00-06: the considered-inoperative item must also be entered)
+const REL_AB = /\bRefer to (?:MEL )?Items?\s+\d\d-\d\d-\d\d/i;
+const CONS_INOP = /\bconsidered (?:as )?inoperative\b/i;
+function relatedOfAB(it) {
+  const out = [], seen = new Set([it.id]), bl = it.remarks || [];
+  bl.forEach(([, t], bi) => {
+    const ss = sentences(t);
+    ss.forEach((raw, si) => {
+      const i = raw.search(REL_AB); if (i < 0) return;
+      const tail = raw.slice(i);
+      const nums = [...new Set(tail.match(NUMRX))].filter(n => n !== it.n && n !== it.base);
+      if (!nums.length) return;
+      const before = stripMark(raw.slice(0, i)).replace(/[.,;:\s]+$/, '');
+      const ctx = (before || (si > 0 ? stripMark(ss[si - 1]) : '')).replace(/[.,;\s]+$/, '').replace(/\s+(?:and|or)$/i, '');
+      // references that only explain (where a seat is, how a check is done, a note) are not items to raise
+      if (/for the location|^Note\b/i.test(tail + ' ' + ctx) || /\bNote:/.test(raw.slice(0, i))) return;
+      if (/\boperative\b/i.test(ctx) && !/\binoperative\b/i.test(ctx)) return;
+      const kind = CONS_INOP.test(ctx) && !COND_START.test(ctx) ? 'req' : 'cond';
+      const s = stripMark(t);
+      const cands = [], missing = [], numsOk = []; let na = 0;
+      for (const n of nums) {
+        const all = DB.mel.filter(o => o.n === n || o.base === n);
+        if (!all.length) { missing.push(n); numsOk.push(n); continue; }
+        const ok = all.filter(o => !(S.tail && applies(o) === false) && !(it.eff.length && o.eff.length && !o.eff.some(x => it.eff.includes(x))));
+        na += all.length - ok.length;
+        if (ok.length) numsOk.push(n);
+        const fresh = ok.filter(o => !seen.has(o.id));
+        fresh.forEach(o => { seen.add(o.id); cands.push({ it: o, multi: fresh.length > 1 }); });
+      }
+      const cond = kind === 'cond' ? (ctx || 'Mục này dẫn sang điều kiện của mục ' + nums.join(', ')) : '';
+      const one = cands.length > 1;
+      if (cands.length || missing.length) out.push({ s, nums: numsOk, kind, must: kind === 'req', cond, ctx: kind === 'req' ? ctx : '', one, cands, missing, na });
+      else if (na) out.push({ s, nums: [], kind, must: kind === 'req', cond, ctx: '', one, cands: [], missing: [], na, allNA: true });
+    });
+  });
+  return out;
+}
 // kind: 'req' = must be dispatched with it; 'cond' = must under a condition, or "may be dispatched using" (raise only if the condition happens)
 function relatedOf(it) {
+  if (AB) return relatedOfAB(it);
   const out = [], seen = new Set([it.id]);
   for (const k of ['remarks', 'maint', 'ops', 'ops_note', 'maint_note']) for (const [, t] of (it[k] || [])) {
     const ss = sentences(t);
@@ -677,11 +814,16 @@ function relatedOf(it) {
   return out;
 }
 function relatedEicas(it) {
-  const ev = [...DB.eicasByItem.entries()].filter(([k]) => k === it.n || it.n.startsWith(k + '-') || k.startsWith(it.n + '-') || k === it.n.replace(/[A-Z]$/, '')).flatMap(x => x[1]);
+  let ev = [...DB.eicasByItem.entries()].filter(([k]) => k === it.n || it.n.startsWith(k + '-') || k.startsWith(it.n + '-') || k === it.n.replace(/[A-Z]$/, '')).flatMap(x => x[1]);
+  if (AB) ev = ev.filter(e => !(S.tail && e.eff.length && !e.eff.includes(S.tail)) && !(it.eff.length && e.eff.length && !e.eff.some(t => it.eff.includes(t))));
   return ev.filter((e, i) => ev.findIndex(x => x.m === e.m) === i);
 }
 const condOf = s => s.replace(/^NOTE\s*\d*:\s*/i, '').split(/,?\s+(?:and\s+)?the airplane must/i)[0];
-const descOf = sym => { const m = /^(STATUS|ADVISORY|CAUTION|WARNING|MEMO|COMM)\s*:\s*(.*)$/.exec(sym); return m ? (/\bINOP$/.test(m[2]) ? m[2] : m[2] + ' INOP') : sym; };
+const descOf = sym => {
+  const a = /^(ECAM|DISPATCH MSG)\s*:\s*(.*)$/.exec(sym);   // Airbus alerts already name the failure (AIR PACK 1 FAULT)
+  if (a) return /\b(INOP|FAULT|FAIL|FAILED|LOST|OFF|OVHT|DEGRADED|DISAGREE|LEAK|CLOG|LO PR|LO LVL)$/.test(a[2]) ? a[2] : a[2] + ' INOP';
+  const m = /^(STATUS|ADVISORY|CAUTION|WARNING|MEMO|COMM)\s*:\s*(.*)$/.exec(sym); return m ? (/\bINOP$/.test(m[2]) ? m[2] : m[2] + ' INOP') : sym;
+};
 // pick the related item's EICAS message on the same side/channel as the main one (HYD PUMP C2 -> ELEC MC HYD C2)
 function pairSym(mainSym, rc) {
   const ev = rc.syms.filter(s => /^[A-Z]+: /.test(s));
@@ -698,13 +840,16 @@ function pairSym(mainSym, rc) {
 function etlCfgMel(it, evs, a) {
   const txt = ['remarks', 'maint', 'ops'].flatMap(k => (it[k] || []).map(b => b[1])).join(' ');
   const ddg = (/AMM DDG\s*(\d\d-\d\d-\d\d(?:-\d\d)*[A-Z]?)/.exec(txt) || [])[1] || it.n;
+  // MAINT PROC reference: B787 = AMM DDG section, Airbus = AMM task(s) named in the item's Reference(s)
+  const mpRef = AB ? 'AMM ' + ((it.amm || []).join(', ') || it.n) : 'AMM DDG ' + ddg;
   // item name for "... INOP": deepest level that is not a dispatch variant (A/B/C suffix); sub-items keep the base name in front
   const lv = it.tp.filter(x => !/\d[A-Z]$/.test(x[0]) && !/^(787-\d|For\b)/.test(x[1]));
   const last = lv[lv.length - 1] || it.tp[0];
   const name = lv.length > 1 && last[0].length > 8 ? `${shortT(lv[0][1])} (${shortT(last[1])})` : shortT(last[1]);
   const ov = symOv('mel', it.id);
-  const syms = ov ? ov.s : [...evs.map(evSym), U(name) + ' INOP'];
-  const pre = S.sym && S.sym.id === it.id ? S.sym.v : ov ? ov.d : evs.length === 1 ? syms[0] : evs.length ? '' : syms[0];
+  const evSyms = [...new Set(evs.flatMap(e => AB ? alts(evSym(e)) : [evSym(e)]))];
+  const syms = ov ? ov.s : [...evSyms, U(name) + ' INOP'];
+  const pre = S.sym && S.sym.id === it.id ? S.sym.v : ov ? ov.d : evSyms.length === 1 ? syms[0] : evSyms.length ? '' : syms[0];
   const seen = new Set();
   const rows = it.rows.filter(r => !seen.has(r.cat) && seen.add(r.cat));
   const variants = rows.map(r => {
@@ -718,7 +863,7 @@ function etlCfgMel(it, evs, a) {
     return { label: rows.length > 1 ? `CAT ${cat} (lắp ${r.inst} / cần ${r.req})` : '', dur: cat && cat !== '-' ? `CAT ${cat}` : '',
       calc, dlText, warn, needAmm: /\(M\)/.test(r.proc), ops: /\(O\)/.test(r.proc) ? 'YES' : 'NO' };
   });
-  return { add: 'B', ref: `MEL: ${it.n} REV${REV('MEL')}`, syms, sym: pre, ddg, rep: repetitive(it), limits: opsLimits(it), limOn: true, rel: relatedOf(it),
+  return { add: 'B', ref: `MEL: ${it.n} REV${REV('MEL')}`, syms, sym: pre, ddg, mpRef, rep: repetitive(it), limits: opsLimits(it), limOn: true, rel: relatedOf(it),
     warn: applies(it) === false ? `Mục này KHÔNG áp dụng cho ${S.tail}.` : '', variants };
 }
 function etlCfgNef(n) {
@@ -760,7 +905,7 @@ function etlAuto(cfg, vi, sh) {
   const v = { add: cfg.add, ref: cfg.ref, rep: cfg.rep, needAmm: false, ops: 'NO', mp: 'NO', ...cfg.variants[vi || 0] };
   const dt = v.calc && sh.time ? v.calc(sh.time) : null;
   return { v, add: v.add, ref: v.ref, dur: v.dur || '', rep: v.rep || 'NO', ops: v.ops,
-    mp: v.needAmm ? `C/O I.A.W AMM DDG ${cfg.ddg} REV${sh.amm || '???'} > SATIS` : (v.mp || 'NO'),
+    mp: v.needAmm ? `C/O I.A.W ${cfg.mpRef || 'AMM DDG ' + cfg.ddg} REV${sh.amm || '???'} > SATIS` : (v.mp || 'NO'),
     dl: dt ? fmtEtl(dt, sh.fmt) : (v.dlText || '') };
 }
 // text of one ADD (defer + action) and its linked OPS LIMIT ADDs
@@ -900,7 +1045,7 @@ function etlBox(cfg) {
       if (key) st.touched[key] = true;
       if (t.dataset.rsym) { const x = rel[+t.dataset.rsym]; x.sym = t.value; x.symT = true; }
       if (t.dataset.rdesc) { const x = rel[+t.dataset.rdesc]; x.desc = t.value; x.descT = true; }
-      if (id === 'etlAmm') { let o = {}; try { o = JSON.parse(store.get('revs', '{}')) || {}; } catch (e2) { } o.AMM = t.value.trim(); setRevs(o); }
+      if (id === 'etlAmm') { const o = revStore(); o.AMM = t.value.trim(); setRevs(o); }
       if (id === 'etlTime') { const d = $('#disc'); if (d && d.value !== t.value) { d.value = t.value; d._upd && d._upd(); } }
       upd();
     });
@@ -943,17 +1088,28 @@ const PV = { built: false, bw: 396, bh: 612, gap: 10, s: 1, w: 0, h: 0, gen: 0, 
 async function openPdf(p) {
   pdfPageNo = p; const wasOpen = !$('#pdfModal').hidden; $('#pdfModal').hidden = false;
   if (!wasOpen) { const dock = canDock() && store.get('pdfDock', '') === '1'; document.body.classList.toggle('docked', dock); $('#pdfDock').textContent = dock ? '⤢ Toàn màn hình' : '⇆ So sánh'; document.body.style.overflow = dock ? '' : 'hidden'; }
-  $('#pdfMsg').textContent = pdfDoc ? '' : 'Đang mở tài liệu gốc… (lần đầu cần tải 15 MB)';
+  $('#pdfMsg').textContent = pdfDoc ? '' : `Đang mở tài liệu gốc… (lần đầu cần tải ${fleetOf()[3]} MB)`;
   try {
     if (!pdfjs) { pdfjs = await import('./vendor/pdf.min.mjs'); pdfjs.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.mjs'; }
     if (!pdfDoc) {
-      pdfDoc = await pdfjs.getDocument({ url: 'docs/MEL_B787.pdf', disableRange: true, disableStream: true }).promise;
+      const gen = PV.fleet = S.fleet;
+      const doc = await pdfjs.getDocument({ url: pdfUrl(), disableRange: true, disableStream: true }).promise;
+      if (gen !== S.fleet) { doc.destroy(); return; }   // fleet changed while loading
+      pdfDoc = doc;
       const v = (await pdfDoc.getPage(1)).getViewport({ scale: 1 }); PV.bw = v.width; PV.bh = v.height;
     }
     $('#pdfMsg').textContent = '';
     if (!PV.built) buildPages();
     layoutPdf(); goPage(p);
   } catch (e) { $('#pdfMsg').textContent = 'Không mở được tài liệu gốc: ' + e.message; }
+}
+// switching fleet: drop the open document, its pages and the viewer
+function resetPdf() {
+  for (const n of [...PV.live.keys()]) releasePage(n);
+  if (pdfDoc) { try { pdfDoc.destroy(); } catch (e) { } }
+  pdfDoc = null; PV.built = false; PV.w = PV.h = 0; PV.gen++;
+  $('#pdfPages').innerHTML = ''; $('#pdfMsg').textContent = '';
+  if (!$('#pdfModal').hidden) $('#pdfClose').onclick();
 }
 function buildPages() {
   const wrap = $('#pdfPages'); let h = '';
@@ -1066,6 +1222,7 @@ function route() {
     return renderSearch(seg[1] || 'all', seg[2] && seg[3] ? { k: seg[2], id: seg[3] } : null);
   }
   S.mode = 'browse';
+  if (!TABS.some(t => t[0] === S.lastTab)) S.lastTab = 'mel';   // e.g. CDL tab remembered from B787, Airbus has none
   S.sym = qs.get('sym') ? { id: seg[2], v: qs.get('sym') } : null;
   if (k === 'find') return find(seg[1] || '');
   if (k === 'info') { renderTabs(S.lastTab); renderA(S.lastTab, S.last[S.lastTab]); viewInfo(); setDepth(2); return; }
@@ -1081,29 +1238,62 @@ function route() {
   else { renderCEmpty(); setDepth(g ? 1 : 0); }
 }
 function find(n) {
-  const exact = DB.mel.filter(o => o.n === n);
+  const exact = DB.mel.filter(o => o.n === n && !hiddenNA(o));
   if (exact.length === 1) { location.replace(href('mel', exact[0])); return; }
-  const list = DB.mel.filter(o => o.n === n || o.n.startsWith(n + '-') || (o.n.startsWith(n) && o.n.length === n.length + 1));
+  const list = DB.mel.filter(o => (o.n === n || o.n.startsWith(n + '-') || (o.n.startsWith(n) && o.n.length === n.length + 1)) && !(AB && hiddenNA(o)));
   const cd = DB.cdl.filter(c => c.n === n);
   renderTabs('mel'); renderA('mel', n.slice(0, 2)); renderB('mel', n.slice(0, 2), null);
   C().innerHTML = `<div class="c-back">${paneHead('', `#/mel/${n.slice(0, 2)}`, 'ATA ' + n.slice(0, 2))}</div><div class="cbody"><h1 class="item">${esc(n)}</h1>
     ${list.map(o => row('mel', o, href('mel', o))).join('')}${cd.map(o => row('cdl', o, href('cdl', o))).join('')}
-    ${!list.length && !cd.length ? '<div class="card muted">Không có mục này trong MEL hiện hành (có thể thuộc 787-8 hoặc đã bị xoá).</div>' : ''}</div>`;
+    ${!list.length && !cd.length ? `<div class="card muted">Không có mục này trong MEL ${esc(DB.meta.label || 'B787')} hiện hành${AB ? (S.tail && S.hideNA ? ' cho ' + esc(S.tail) : '') : ' (có thể thuộc 787-8 hoặc đã bị xoá)'}.</div>` : ''}</div>`;
   setDepth(2);
 }
 function toast(msg, ms = 4000) { const t = $('#toast'); t.innerHTML = msg; t.hidden = false; clearTimeout(t._h); if (ms) t._h = setTimeout(() => t.hidden = true, ms); }
 
+async function checkPdf() {
+  S.hasPdf = false;
+  try { S.hasPdf = !!(window.caches && await caches.match(pdfUrl(), { ignoreSearch: true })); } catch (e) { }
+  if (!S.hasPdf) { try { const r = await fetch(pdfUrl(), { method: 'HEAD' }); S.hasPdf = r.ok; } catch (e) { S.hasPdf = false; } }
+  // ask the service worker to keep this fleet's original MEL for offline use
+  try { const sw = navigator.serviceWorker; if (sw && sw.controller) sw.controller.postMessage({ pdf: pdfUrl() }); } catch (e) { }
+}
+function fillTails() {
+  const sel = $('#tailSel');
+  if (S.tail && !DB.meta.fleet.some(f => f[0] === S.tail)) S.tail = '';
+  sel.innerHTML = `<option value="">Tất cả</option>` + DB.meta.fleet.map(([t, ty]) => `<option value="${t}">${t.replace('VN-', '')}${AB ? '' : ' · ' + ty}</option>`).join('');
+  sel.value = S.tail;
+}
+function syncNa() { $('#hideNaL').hidden = !S.tail; $('#hideNa').checked = S.hideNA; }
+function brand() {
+  $('#fleetSel').value = S.fleet;
+  document.title = `Tra cứu MEL ${DB.meta.label || 'B787'}`;
+  $('#q').placeholder = `Tìm số mục, tên hệ thống, ${EVN()}…`;
+}
+// switch B787 / A321 / A350: each fleet has its own data, tails, REVs, recent items and original MEL
+async function switchFleet(k) {
+  if (k === S.fleet) return;
+  const prev = S.fleet;
+  S.fleet = k;
+  try { await load(); } catch (e) { S.fleet = prev; $('#fleetSel').value = prev; toast('Không tải được dữ liệu: ' + esc(e.message)); return; }
+  store.set('fleet', k);
+  resetPdf();
+  S.tail = store.get(fk('tail'), ''); fillTails(); syncNa();
+  S.last = {}; S.seen = null; S.sym = null; cache.A = cache.B = null; scrollMem.clear();
+  renderRevBtn(); brand();
+  S.q = ''; $('#q').value = '';
+  await checkPdf();
+  const tab = TABS.some(t => t[0] === S.lastTab) ? S.lastTab : 'mel';
+  if (location.hash === '#/' + tab) route(); else location.hash = '#/' + tab;
+  toast(`Đã chuyển sang MEL ${esc(DB.meta.label)}`, 2500);
+}
 async function main() {
   await load();
-  try { S.hasPdf = !!(window.caches && await caches.match('docs/MEL_B787.pdf')); } catch (e) { }
-  if (!S.hasPdf) { try { const r = await fetch('docs/MEL_B787.pdf', { method: 'HEAD' }); S.hasPdf = r.ok; } catch (e) { S.hasPdf = false; } }
-  const sel = $('#tailSel');
-  sel.innerHTML = `<option value="">Tất cả</option>` + DB.meta.fleet.map(([t, ty]) => `<option value="${t}">${t.replace('VN-', '')} · ${ty}</option>`).join('');
-  sel.value = S.tail;
-  const hn = $('#hideNa'), hnL = $('#hideNaL');
-  const syncNa = () => { hnL.hidden = !S.tail; hn.checked = S.hideNA; };
+  await checkPdf();
+  fillTails(); brand();
+  const sel = $('#tailSel'), hn = $('#hideNa');
   syncNa();
-  sel.onchange = () => { S.tail = sel.value; store.set('tail', S.tail); syncNa(); cache.A = cache.B = null; route(); };
+  $('#fleetSel').onchange = e => switchFleet(e.target.value);
+  sel.onchange = () => { S.tail = sel.value; store.set(fk('tail'), S.tail); syncNa(); cache.A = cache.B = null; route(); };
   hn.onchange = () => { S.hideNA = hn.checked; store.set('hideNA', S.hideNA ? '1' : ''); cache.A = cache.B = null; route(); };
   document.addEventListener('click', e => {
     const a = e.target.closest('[data-showna]');
@@ -1140,7 +1330,7 @@ async function main() {
           if (nw.state === 'installed' && !first)
             toast('Có bản cập nhật dữ liệu. <a href="#" style="color:#9cf" onclick="location.reload();return false">Tải lại</a>', 0);
           else if (nw.state === 'activated' && first)
-            toast('✓ Đã lưu app vào máy, dùng được khi không có mạng. File MEL gốc đang tải ngầm (xem ⓘ).', 7000);
+            { toast('✓ Đã lưu app vào máy, dùng được khi không có mạng. File MEL gốc đang tải ngầm (xem ⓘ).', 7000); checkPdf(); }
         });
       });
     }).catch(() => { });

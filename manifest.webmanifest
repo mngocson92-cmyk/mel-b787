@@ -1,6 +1,6 @@
 {
-  "name": "Tra cứu MEL B787",
-  "short_name": "MEL B787",
+  "name": "Tra cứu MEL",
+  "short_name": "Tra MEL",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

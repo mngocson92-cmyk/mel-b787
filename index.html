@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Tra cứu MEL B787</title>
-<meta name="claude:search" content="Ứng dụng tra cứu MEL Boeing 787: tìm mục MEL theo số ATA, tên hệ thống hoặc EICAS message, xem điều kiện, CAT, quy trình (M) và (O), tính hạn sửa chữa. Kèm tra cứu CDL, NEF và placard. Minimum Equipment List lookup for aircraft maintenance.">
+<title>Tra cứu MEL</title>
+<meta name="claude:search" content="Ứng dụng tra cứu MEL Boeing 787, Airbus A321 và A350: tìm mục MEL theo số ATA, tên hệ thống, EICAS message, ECAM alert hoặc dispatch message, xem điều kiện, CAT, quy trình (M) và (O), tính hạn sửa chữa. Kèm tra cứu CDL, NEF và placard. Minimum Equipment List lookup for aircraft maintenance.">
 <meta name="theme-color" content="#ffffff">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="MEL B787">
+<meta name="apple-mobile-web-app-title" content="Tra MEL">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
@@ -17,7 +17,8 @@
 </head>
 <body>
 <header class="topbar">
-  <a href="#/" class="brand" aria-label="Trang chủ">MEL&nbsp;B787</a>
+  <a href="#/" class="brand" aria-label="Trang chủ">MEL</a>
+  <select id="fleetSel" class="fleetsel" aria-label="Chọn dòng tàu"><option value="b787">B787</option><option value="a321">A321</option><option value="a350">A350</option></select>
   <button id="revBtn" class="revbtn" type="button" title="Revision tài liệu (bấm để xem, sửa)"></button>
   <div class="sbox"><input id="q" type="search" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Tìm số mục, tên hệ thống, EICAS…" aria-label="Tìm kiếm"></div>
   <label class="tail">

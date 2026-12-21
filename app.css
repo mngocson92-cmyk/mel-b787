@@ -416,3 +416,18 @@ details.sec.etl { border-radius: var(--radius); }
 .pdf-msg { color: var(--muted); }
 .toast { background: #222; }
 .etl #etlFmt { max-width: 7.2em; font-size: .85rem; } .etl #etlDl { min-width: 6.5em; }
+
+/* ===== Fleets: B787 / A321 / A350 (2026-12-21) ===== */
+.fleetsel { order: 0; font-size: 1rem; font-weight: 700; color: var(--brand); background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; margin-left: -4px; }
+.topbar .brand { flex: none; }
+h1.item .subt { display: block; font-size: .95rem; font-weight: 400; color: var(--ink); margin-top: 2px; }
+.badge.tmp { color: #8a5a00; border-color: #c9a64a; }
+.lv-ECAM, .lv-DM, .lv-CO { background: none; }
+table.meltbl.me td { text-align: left; font-size: .95rem; vertical-align: top; }
+table.meltbl.me th { text-align: left; }
+table.meltbl.me td.nodisp { color: var(--bad); font-weight: 700; }
+hr.sep { border: 0; border-top: 2px dashed #999; margin: 16px 0; }
+details.melbody .mb-h .pgbtn { text-decoration: none; font-weight: 400; margin-left: 6px; vertical-align: middle; }
+@media (max-width: 759px) { .fleetsel { margin-right: auto; } }
+@media (max-width: 480px) { .fleetsel { font-size: .95rem; padding: 3px 2px; } }
+@media (max-width: 400px) { .topbar .brand { display: none; } .fleetsel { margin-left: 0; } }
