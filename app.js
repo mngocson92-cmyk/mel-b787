@@ -392,14 +392,18 @@ function detailMel(it) {
   };
   const tnTable = tn.length ? `<div class="card tn"><b>Số lượng theo tàu</b><table class="t">${tn.map(g => `<tr class="${myG === g ? 'me' : ''}">
       <td class="nowrap">${g.inst ? 'Lắp: <b>' + esc(g.inst) + '</b>' : ''}${g.req ? 'Cần: <b>' + esc(g.req) + '</b>' : ''}</td><td>${esc(g.tails.join(', '))}</td></tr>`).join('')}</table></div>` : '';
-  const tbl = it.rows.map(r => `<div class="grid4">
-      <div class="cell catcell"><div class="k">Cat</div><div class="v cat-${esc(r.cat)}">${esc(r.cat)}</div></div>
-      <div class="cell"><div class="k">Lắp</div><div class="v">${numCell(r, 'inst')}</div></div>
-      <div class="cell"><div class="k">Cần</div><div class="v">${numCell(r, 'req')}</div></div>
-      <div class="cell"><div class="k">Proc</div><div class="v" style="font-size:1rem;padding-top:6px">${procBadges(r.proc) || '–'}</div></div></div>
-      ${r.placard ? `<div class="hint">Placard: <b>${esc(r.placard)}</b></div>` : ''}`).join('');
-  // collapsible sections (closed by default, tap the title to open)
-  const sec = (k, title, cls) => it[k] && it[k].length ? `<details class="sec ${cls}" data-sec="${k}"><summary><h2>${title}</h2></summary><div class="body">${blocks(it[k], cls === 'rem' ? hlRx : null)}</div></details>` : '';
+  const tbl = `<table class="meltbl"><thead><tr><th>Interval</th><th>Installed</th><th>Required</th><th>Procedure</th></tr></thead><tbody>`
+    + it.rows.map(r => `<tr><td class="cat-t cat-t-${esc(r.cat)}">${esc(r.cat)}</td><td>${numCell(r, 'inst')}</td><td>${numCell(r, 'req')}</td><td class="proc-t">${esc(r.proc || '') || '–'}</td></tr>`
+      + (r.placard ? `<tr class="plac"><td colspan="4">Placard: <b>${esc(r.placard)}</b></td></tr>` : '')).join('') + `</tbody></table>`;
+  // remarks, (M) and (O) in one collapsible block, laid out like the MEL page (dash line after remarks, underlined headings)
+  const part = (k, cls) => it[k] && it[k].length ? blocks(it[k], cls === 'rem' ? hlRx : null) : '';
+  const tail = [['maint', 'MAINTENANCE (M)'], ['maint_note', 'MAINTENANCE NOTE'], ['ops', 'OPERATIONS (O)'], ['ops_note', 'OPERATIONS NOTE']]
+    .filter(([k]) => (it[k] || []).length).map(([k, h]) => `<h4 class="mb-h">${h}</h4>${part(k, k[0])}`);
+  const hasRem = !!(it.remarks && it.remarks.length);
+  const parts = [hasRem ? `<div class="mb-rem">${part('remarks', 'rem')}</div>` : '', hasRem && tail.length ? '<div class="mb-sep"></div>' : '', ...tail];
+  const names = [hasRem ? 'ĐIỀU KIỆN' : '', (it.maint || []).length ? 'MAINTENANCE (M)' : (it.maint_note || []).length ? 'MAINTENANCE NOTE' : '',
+    (it.ops || []).length ? 'OPERATIONS (O)' : (it.ops_note || []).length ? 'OPERATIONS NOTE' : ''].filter(Boolean);
+  const melBody = names.length ? `<details class="sec melbody" data-sec="all"${store.get('melBodyOpen', '') === '1' ? ' open' : ''}><summary><h2>${names.join(' · ')}</h2></summary><div class="body">${parts.join('')}</div></details>` : '';
   const html = `
     ${it.tp.length > 1 ? `<div class="crumb">${it.tp.slice(0, -1).map(x => `<span class="mono">${esc(x[0])}</span> ${esc(x[1])}`).join('<br>')}</div>` : ''}
     <div class="ihead"><h1 class="item"><span class="num">${esc(it.n)}${it.sec === 'EEL' ? ' · EEL (Section 4)' : ''}</span>${esc(it.title)}</h1>
@@ -410,25 +414,15 @@ function detailMel(it) {
     ${relBanner}
     ${r0.cat === 'A' && !due.a ? `<div class="note warn">⚠ CAT A nhưng MEL không ghi hạn sửa chữa cho mục này. Có thể MEL đang có sai sót. Đối chiếu trang gốc và hỏi kỹ thuật (MCC/TED) để xác định hạn trước khi raise.</div>` : ''}
     ${star ? `<div class="note">(*) Áp dụng thủ tục MEL Judgment by PIC theo FOM 8.6.</div>` : ''}
-    ${/\(M\)/.test(r0.proc) ? `<div class="note">(M) Phải thực hiện quy trình bảo dưỡng bên dưới trước khi khai thác.</div>` : ''}
-    ${/\(O\)/.test(r0.proc) ? `<div class="note">(O) Có quy trình khai thác cho tổ bay. Lưu ý tối đa 4 mục MEL có (O) cùng lúc.</div>` : ''}
     ${etl.html}
-    <div class="sec-tools"><button type="button" class="btn sm" id="secAll">Mở tất cả</button></div>
-    ${sec('remarks', 'ĐIỀU KIỆN (REMARKS / EXCEPTIONS)', 'rem')}
-    ${sec('maint', 'MAINTENANCE (M)', 'm')}
-    ${sec('maint_note', 'MAINTENANCE NOTE', 'm')}
-    ${sec('ops', 'OPERATIONS (O)', 'o')}
-    ${sec('ops_note', 'OPERATIONS NOTE', 'o')}
+    ${melBody}
     ${due.html}
     ${evU.length ? `<h3>EICAS message liên quan</h3>${evU.map(o => row('eicas', o, href('eicas', o))).join('')}` : ''}
     ${siblings.length ? `<h3>Các mục cùng nhóm</h3>${siblings.map(o => row('mel', o, href('mel', o))).join('')}` : ''}
     <p class="hint">Trang ${it.pgs.join(', ')} · hiệu lực trang ${esc(it.dt || '')}</p>`;
   return { html, after() {
     due.after(); etl.after();
-    const all = $('#secAll'), ds = [...C().querySelectorAll('details.sec[data-sec]')];
-    const sync = () => { all.textContent = ds.every(d => d.open) ? 'Thu gọn tất cả' : 'Mở tất cả'; };
-    if (!ds.length) all.parentElement.remove();
-    else { all.onclick = () => { const open = !ds.every(d => d.open); ds.forEach(d => d.open = open); sync(); }; ds.forEach(d => d.addEventListener('toggle', sync)); }
+    const mb = C().querySelector('details.melbody'); if (mb) mb.addEventListener('toggle', () => store.set('melBodyOpen', mb.open ? '1' : ''));
     const b = $('#openPdf'); if (b) b.onclick = () => openPdf(it.pg);
     if (document.body.classList.contains('docked') && !$('#pdfModal').hidden) openPdf(it.pg);
   } };
