@@ -431,3 +431,7 @@ details.melbody .mb-h .pgbtn { text-decoration: none; font-weight: 400; margin-l
 @media (max-width: 759px) { .fleetsel { margin-right: auto; } }
 @media (max-width: 480px) { .fleetsel { font-size: .95rem; padding: 3px 2px; } }
 @media (max-width: 400px) { .topbar .brand { display: none; } .fleetsel { margin-left: 0; } }
+
+/* CRS A note (MOE Appendix 1) under the title */
+.note.crsa { background: #f1f8f1; border: 1px solid #9cc79c; border-left: 4px solid #2e7d32; color: #1b4d1e; margin-top: 4px; }
+.note.crsa small { display: block; color: #4a6b4c; font-size: .8rem; margin-top: 2px; }

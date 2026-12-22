@@ -403,6 +403,15 @@ function renderSearch(filter, item) {
 }
 
 // ---------- detail views ----------
+// MOE Appendix 1: MEL items a CRS A may apply (A18) or whose repetitive checks they may do (A17)
+function crsaNote(it, what = 'MEL') {
+  const c = it.crsa; if (!c || !c.length) return '';
+  const has = s => c.some(e => e[0] === s);
+  const can = [has('A18') ? `raise ${what} này` : '', has('A17') ? 'làm Maint repetitive (kiểm tra / test lặp lại trước bay) của MEL này' : ''].filter(Boolean).join(' và ');
+  const g = new Map(); for (const e of c) { const k = e[1] + (e[2] ? ' ' + e[2] : ''); g.set(k, [...(g.get(k) || []), e[0]]); }
+  const src = [...g].map(([k, ss]) => `${ss.join(', ')}: ${k}`).join(' · ');
+  return `<div class="note crsa"><b>CRS A</b> được ${can}.<small>MOE Phụ lục 1 · ${esc(src)}</small></div>`;
+}
 function detailMel(it) {
   const rec = JSON.parse(store.get(fk('recent'), '[]')).filter(x => x !== it.id); rec.unshift(it.id);
   store.set(fk('recent'), JSON.stringify(rec.slice(0, 8)));
@@ -456,6 +465,7 @@ function detailMel(it) {
       : it.tp.length > 1 ? `<div class="crumb">${it.tp.slice(0, -1).map(x => `<span class="mono">${esc(x[0])}</span> ${esc(x[1])}`).join('<br>')}</div>` : ''}
     <div class="ihead"><h1 class="item"><span class="num">${esc(it.n)}${it.sec === 'EEL' ? (AB ? ' · Supplement (EEL)' : ' · EEL (Section 4)') : ''}${it.tdu ? ' · TMP (TDU)' : ''}</span>${esc(it.title)}${AB && it.sub ? `<span class="subt">${esc(it.sub)}</span>` : ''}</h1>
       ${S.hasPdf ? `<button class="btn pri pdfbtn" id="openPdf" title="Xem trang gốc MEL"><span>📄 Trang gốc</span><small>tr. ${it.pg}</small></button>` : `<span class="pdfbtn off"><span>Trang gốc</span><small>tr. ${it.pg}</small></span>`}</div>
+    ${crsaNote(it)}
     ${ap}${effNote}
     ${tbl}
     ${tnTable}
@@ -514,6 +524,7 @@ function detailCdl(c) {
   const etl = c.n === '00-01-00' ? null : etlBox(etlCfgCdl(c));
   return {
     html: `<h1 class="item"><span class="num">CDL ${esc(c.n)}</span>${esc(c.t)}</h1>
+    ${crsaNote(c, 'CDL')}
     <section class="sec rem"><h2>NỘI DUNG CDL</h2><div class="body">${blocks(c.b)}</div></section>
     <div class="note">Bảng số và hình minh hoạ CDL xem ở trang gốc.</div>
     <div class="row">${S.hasPdf ? c.pgs.map(p => `<button class="btn pri" data-p="${p}">📄 Trang ${p}</button>`).join('') : `<span class="hint">Trang gốc MEL: ${c.pgs.join(', ')}</span>`}
@@ -552,7 +563,7 @@ const DETAIL = { mel: detailMel, eicas: detailEicas, cdl: detailCdl, nef: detail
 
 function viewInfo() {
   C().innerHTML = `<div class="c-back">${paneHead('', '#/', 'Trang chủ')}</div><div class="cbody"><h1 class="item">Thông tin & quy tắc</h1>
-    <div class="card"><b>Dữ liệu</b><br>${Object.entries(DB.meta.docs).map(([k, v]) => `${k}: ${esc(v)}`).join('<br>')}<br><span class="muted">Cập nhật app: ${DB.meta.built}</span></div>
+    <div class="card"><b>Dữ liệu</b><br>${Object.entries(DB.meta.docs).map(([k, v]) => `${k}: ${esc(v)}`).join('<br>')}${DB.meta.moe ? `<br>CRS A: ${esc(DB.meta.moe)}` : ''}<br><span class="muted">Cập nhật app: ${DB.meta.built}</span></div>
     <div class="card" id="offline">Đang kiểm tra trạng thái offline…</div>
     <div class="card"><b>Repair ${AB ? 'interval (MEL MI-00-04)' : 'category (MEL Section 2, định nghĩa 26)'}</b>
     <table class="t"><tr><td>${catBadge('A')}</td><td>Theo hạn ghi trong Remarks của từng mục.</td></tr>
