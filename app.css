@@ -143,7 +143,7 @@ h3 { font-size: 1rem; margin: 18px 2px 6px; }
 .chips a.chip { text-decoration: none; }
 
 /* phone: one pane at a time (drill-down) */
-@media (max-width: 759px) {
+@media (max-width: 739px) {
   .topbar .brand { flex: 1; }
   .sbox { order: 5; flex-basis: 100%; }
   .panes { grid-template-columns: minmax(0, 1fr); }
@@ -158,14 +158,14 @@ body { height: 100vh; height: 100dvh; display: flex; flex-direction: column; ove
 .panes { flex: 1; min-height: 0; display: grid; }
 .pane { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-bottom: env(safe-area-inset-bottom); }
 .res.seen { box-shadow: inset 4px 0 0 color-mix(in srgb, var(--accent) 45%, transparent); }
-@media (min-width: 760px) {
+@media (min-width: 740px) {
   .a { background: var(--bg); border-right: 1px solid var(--line); }
   .b { border-right: 1px solid var(--line); }
   .sm-only { display: none; }
   .c-back { display: none; }
 }
 /* tablet: two panes */
-@media (min-width: 760px) and (max-width: 1099px) {
+@media (min-width: 740px) and (max-width: 1099px) {
   .panes { grid-template-columns: 240px minmax(0, 1fr); }
   .panes .c { display: none; }
   .panes[data-depth="2"] { grid-template-columns: 330px minmax(0, 1fr); }
@@ -269,7 +269,7 @@ details.etl > .body { padding: 0 14px 14px; }
 .hidena[hidden] { display: none; }
 .hidena input { width: 18px; height: 18px; margin: 0; }
 .hidena .s { display: none; }
-@media (max-width: 759px) { .hidena .l { display: none; } .hidena .s { display: inline; } }
+@media (max-width: 739px) { .hidena .l { display: none; } .hidena .s { display: inline; } }
 .na-note { margin: 4px 12px 16px; }
 .p.tail-me { background: var(--ok-bg); color: var(--ok); border-left: 3px solid var(--ok); padding-left: 6px; border-radius: 4px; font-weight: 600; }
 .p.tail-other { opacity: .5; }
@@ -428,7 +428,7 @@ table.meltbl.me th { text-align: left; }
 table.meltbl.me td.nodisp { color: var(--bad); font-weight: 700; }
 hr.sep { border: 0; border-top: 2px dashed #999; margin: 16px 0; }
 details.melbody .mb-h .pgbtn { text-decoration: none; font-weight: 400; margin-left: 6px; vertical-align: middle; }
-@media (max-width: 759px) { .fleetsel { margin-right: auto; } }
+@media (max-width: 739px) { .fleetsel { margin-right: auto; } }
 @media (max-width: 480px) { .fleetsel { font-size: .95rem; padding: 3px 2px; } }
 @media (max-width: 400px) { .topbar .brand { display: none; } .fleetsel { margin-left: 0; } }
 
@@ -456,3 +456,24 @@ details.melbody .mb-h .pgbtn { text-decoration: none; font-weight: 400; margin-l
 .ocr-txt { margin-top: 14px; }
 .ocr-txt textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 15px; margin: 6px 0; }
 body.ocr-open { overflow: hidden; }
+
+/* iOS 26 and later: an app opened from the Home Screen draws under the status bar, and iOS blurs a band
+   that reaches well below the clock. On iPhone, keep the header and modal bars below that band.
+   --safe-top is the plain safe area everywhere else (Safari tab, iPad, computers).
+   iPad keeps 2 panes from 740px wide, so iPad mini (744) in portrait gets the list beside the groups. */
+:root { --safe-top: env(safe-area-inset-top, 0px); }
+html.iphone-app { --safe-top: calc(env(safe-area-inset-top, 0px) * 1.55); }
+.topbar { padding-top: calc(var(--safe-top) + 8px); }
+.modal-bar { padding-top: calc(var(--safe-top) + 6px); }
+.revpanel { padding-top: calc(var(--safe-top) + 60px); }
+
+/* ETL first row: quick "Phát hiện khi" chips run across the whole form (they were squeezed into half the width on iPad);
+   the form follows the width of the detail pane, not the screen */
+.cbody { container-type: inline-size; }
+.etl .etl-r1 { grid-template-areas: "w t" "c c"; }
+.etl .etl-r1 .r1w { grid-area: w; } .etl .etl-r1 .r1t { grid-area: t; } .etl .etl-r1 .etl-chips.when { grid-area: c; }
+@media (max-width: 520px) { .etl .etl-r1 { grid-template-areas: "w" "c" "t"; } }
+@container (max-width: 440px) {
+  .etl .f2 { grid-template-columns: 1fr; }
+  .etl .etl-r1 { grid-template-areas: "w" "c" "t"; }
+}

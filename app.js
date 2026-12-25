@@ -1,5 +1,7 @@
 // Tra cứu MEL B787 / A321 / A350 - offline web app
 const $ = (s, el = document) => el.querySelector(s);
+// opened from the iPhone Home Screen: lets app.css keep the header clear of the blur iOS draws below the clock
+if ((navigator.standalone || matchMedia('(display-mode: standalone)').matches) && /iPhone|iPod/.test(navigator.userAgent)) document.documentElement.classList.add('iphone-app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fold = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
 const digits = s => String(s || '').replace(/[^0-9a-z]/gi, '').toLowerCase();
@@ -1017,10 +1019,10 @@ function etlBox(cfg) {
     + (naTot && S.tail ? `<div class="hint">Đã bỏ ${naTot} mục MEL liên quan không áp dụng cho ${esc(S.tail)}.</div>` : '');
   const html = `<details class="sec etl" id="etl"><summary>✎ TẠO SYNTAX ETL</summary><div class="body">
     ${cfg.variants.length > 1 ? `<div class="etl-v">${cfg.variants.map((v, i) => `<label class="radio"><input type="radio" name="etlV" value="${i}"${i ? '' : ' checked'}> ${esc(v.label)}</label>`).join('')}</div>` : ''}
-    <div class="f2">
-      <div><label>Phát hiện khi<input id="etlWhen" list="etlWhenL" value="" autocapitalize="characters" placeholder="Chọn bên dưới hoặc tự gõ"></label>
-        <div class="etl-chips when">${etlWhenList().map(x => `<button type="button" class="chip" data-when="${esc(x)}">${esc(x)}</button>`).join('')}</div></div>
-      <label>Thời điểm phát hiện (giờ máy)<input type="datetime-local" id="etlTime" value="${nowLocal()}"></label>
+    <div class="f2 etl-r1">
+      <label class="r1w">Phát hiện khi<input id="etlWhen" list="etlWhenL" value="" autocapitalize="characters" placeholder="Chọn bên dưới hoặc tự gõ"></label>
+      <div class="etl-chips when">${etlWhenList().map(x => `<button type="button" class="chip" data-when="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+      <label class="r1t">Thời điểm phát hiện (giờ máy)<input type="datetime-local" id="etlTime" value="${nowLocal()}"></label>
     </div><datalist id="etlWhenL">${etlWhenList().map(x => `<option value="${esc(x)}">`).join('')}</datalist>
     <label>Triệu chứng (Fault symptom)<input id="etlSym" value="${esc(cfg.sym || '')}" autocapitalize="characters" placeholder="VD: STATUS: APU hoặc ... INOP / MISSING"></label>
     ${cfg.syms.length ? `<div class="etl-chips">${cfg.syms.map(s => `<button type="button" class="chip" data-sym="${esc(s)}">${esc(s)}</button>`).join('')}</div>` : ''}
