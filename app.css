@@ -435,3 +435,24 @@ details.melbody .mb-h .pgbtn { text-decoration: none; font-weight: 400; margin-l
 /* CRS A note (MOE Appendix 1) under the title */
 .note.crsa { background: #f1f8f1; border: 1px solid #9cc79c; border-left: 4px solid #2e7d32; color: #1b4d1e; margin-top: 4px; }
 .note.crsa small { display: block; color: #4a6b4c; font-size: .8rem; margin-top: 2px; }
+
+/* photo -> message (ocr.js) */
+.sbox { position: relative; }
+.sbox input { padding-right: 44px; }
+.cambtn { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); border: 0; background: transparent; font-size: 1.2rem; padding: 4px 8px; cursor: pointer; line-height: 1; }
+.ocrmodal { background: #fff; }
+.ocrmodal .ocr-title { margin-left: 6px; }
+.ocr-body { flex: 1; overflow: auto; padding: 12px; max-width: 900px; width: 100%; margin: 0 auto; box-sizing: border-box; }
+.ocr-pick { display: flex; gap: 8px; flex-wrap: wrap; }
+.ocr-pick .btn { cursor: pointer; }
+.ocr-imgwrap { margin: 10px 0 6px; text-align: center; }
+.ocr-imgwrap canvas { max-width: 100%; max-height: 55vh; touch-action: none; border: 1px solid var(--line); border-radius: 6px; cursor: crosshair; }
+.ocr-tools { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.ocr-msg { margin: 8px 0; font-weight: 600; }
+.ocr-msg.busy { color: var(--accent); }
+.ocr-msg.err { color: var(--bad); }
+.ocr-hit { margin-bottom: 8px; }
+.ocr-hit .hint { margin: 2px 4px 0; }
+.ocr-txt { margin-top: 14px; }
+.ocr-txt textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 15px; margin: 6px 0; }
+body.ocr-open { overflow: hidden; }

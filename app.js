@@ -590,9 +590,13 @@ async function offlineStatus() {
   if (!('caches' in window) || !S.hasPdf) { el.textContent = 'Bản xem thử: chưa có chế độ offline và trang gốc PDF. Bản cài đặt chính thức sẽ có.'; return; }
   const st = [];
   for (const f of FLEETS) { const u = f[0] === 'b787' ? 'docs/MEL_B787.pdf' : `docs/MEL_${f[1]}.pdf`; st.push([f, u, await caches.match(u, { ignoreSearch: true })]); }
+  const ocrHit = await caches.match('vendor/ocr/eng.traineddata.gz');
   el.innerHTML = `<b>Offline</b><br>Dữ liệu tra cứu (cả 3 dòng tàu): ${navigator.serviceWorker?.controller ? '✓ đã lưu' : 'đang lưu… (mở lại app một lần)'}<br>
     ${st.map(([f, u, hit]) => `File MEL gốc ${f[1]} (${f[3]} MB): ${hit ? '✓ đã lưu' : `<button class="btn" data-dl="${u}">Tải để xem offline</button>`}`).join('<br>')}
-    <div class="hint">File gốc của dòng tàu đang chọn được tự tải ngầm. Dòng tàu khác: bấm Tải nếu cần xem offline.</div>`;
+    <div class="hint">File gốc của dòng tàu đang chọn được tự tải ngầm. Dòng tàu khác: bấm Tải nếu cần xem offline.</div>
+    Bộ đọc chữ cho nút 📷 (khoảng 7 MB): ${ocrHit ? '✓ đã lưu' : '<button class="btn" id="ocrDl">Tải để dùng offline</button>'}`;
+  const ob = $('#ocrDl');
+  if (ob) ob.onclick = async () => { ob.disabled = true; ob.textContent = 'Đang tải…'; try { await (await import('./ocr.js')).ocrWorker(); } catch (e) { toast('Chưa tải được bộ đọc chữ. Kiểm tra mạng rồi thử lại.'); } offlineStatus(); };
   el.querySelectorAll('[data-dl]').forEach(b => b.onclick = async () => { b.disabled = true; b.textContent = 'Đang tải…'; try { await fetch(b.dataset.dl); } catch (e) { } offlineStatus(); });
 }
 function parseCatA(it) {
@@ -701,6 +705,35 @@ const stripMark = s => s.replace(/^\s*(?:\(?[a-zA-Z]\)|[a-zA-Z]\.|\d+\)|\d+\.)\s
 const sentences = t => t.split(/(?<=\.)\s+(?=[A-Z(])/);
 const LIM_KEY = /\b(EDTO|ETOPS|RVSM|RNP|CAT I{1,3}A?|CAT II|LVO|Autoland|icing|night|VMC|NM from the shore|maximum altitude|flight altitude|landing capability|must remain within|over-the-top|one engine taxi)\b/i;
 const LIM_VERB = /\b(not|only|maximum|restricted|must remain|limited|prohibited)\b/i;
+// Limits without one of the LIM_KEY words (OAT, altitude, cargo, passengers, airspace...): LIM_MORE are clear limits, proposed like the others.
+// LIM_ASK may or may not have to be raised (approach minima, autopilot not used, cargo advice...): listed, not ticked.
+// LIM_PERF: all performance / weight sentences of an item become one line, worded like the CDL one.
+const LIM_MORE = new RegExp([
+  /\b(?:is|are) (?:not (?:to be )?(?:conducted|permitted|allowed)|prohibited)\b/, /\b(?:altitude|operations?|approaches|configuration|weight)\b.*\b(?:is|are) limited to\b/,
+  /\b(?:airplane|aircraft|flight|OAT)\b(?: must)? remains? (?:at or )?(?:below|above)\b/, /\bflight(?: must)? remains? within\b/, /\blimit enroute altitude\b/,
+  /\bOAT\b.*\bis (?:not less than|below|above)\b/, /\b(?:aircraft|airplane) is not (?:operated|dispatched|allowed to dispatch)\b/, /\bflight is (?:not pressurized|planned below)\b/,
+  /\b(?:altitude|flight time|speed placard)\b.*\bnot exceed(?:ed)?\b/, /\bno passengers\b/, /\bpassengers may not be carried\b/, /\bmaximum of \d+ persons\b/, /\bcargo (?:compartments?|zones?)\b.*\bempty\b/,
+  /\bday VMC\b/, /\bairspace only\b/, /\bTOW is checked below\b/, /\brunway width\b/,
+].map(r => r.source).join('|'), 'i');
+const LIM_ASK = new RegExp([
+  /\b(?:do(?:es)? not require|not required for the intended route|not based on the use of)\b/, /\b(?:autopilots?|the AP|flight director|FLEX Takeoff Mode|autobrake function|ARMED detent|APU|JET B)\b.*\bnot (?:be )?used\b/,
+  /\bshould not be carried\b/, /\bOAT\b.*\b(?:or higher|greater than)\b/, /\brisk of ditching\b/, /\b(?:approval|authorization) is obtained\b/, /\bbefore each landing\b/, /\bfuel\b.*\b(?:unusable|not usable)\b/,
+  /\baltitude adjustments\b/, /\boperated in accordance with\b.*\blanding gear down\b/, /\btakeoff thrust settings\b/, /\b(?:limits|limitations) are observed\b/, /\bcrew members\b.*\bis limited to\b/, /\bfuel temperature is above the appropriate limit\b/, /\bdoor must be monitored\b/, /\bfuel in (?:each|the) wings?\b.*\bmore than\b/,
+].map(r => r.source).join('|'), 'i');
+const LIM_PERF = /\bperformance (?:adjustments?|penalt\w+)|\baffects aircraft performance|\bperformance.limited weights?|\b(?:reduce|limit|decrease|adjust)\b.*\bweight|\bweight\b.*\blimits?\b|\bmaximum take-?off weight|\bgear down dispatch\b|\ball-engine\b.*\bmaximum altitude\b/i;
+const LIM_NONE = /\bnot affected\b|\bdispatch is not permitted\b|\bmain base only\b|\blavator|\bseats?\b|\bstowage|\bbunk|\bcompartment or closet\b|\bnot intended to\b|\bno penalty\b|\bdoes not apply\b|\bbefore repairs are made\b|\bATC may permit\b|^(?:For Example|Refer to|Total failure|Smoking is)\b/i;
+// true only in some case, or not really about the flight: never ticked from the start
+const LIM_COND = /^(?:If|When|In this case|As a consequence|Smoking)\b|\bengine start is not allowed\b|\bopen\/close cycles\b|\bmay not be possible\b|\bunless$/i;
+// what a sentence limits: (O) repeats the conditions of the remarks in other words ("remains" / "must remain at or below FL 350"), one ADD is enough
+function limTopic(s) {
+  const at = (re, k) => { const m = re.exec(s); return m && k + m[1].replace(/\D/g, '') + (/^FOR .*,/.exec(s) || [''])[0]; };
+  return at(/\bAT OR BELOW FL ?(\d+)/, 'FL') || at(/\bPRESSURE ALTITUDE\b.*?([\d,]+) FEET/, 'FT') || at(/^(?:THE )?FLIGHT (?:MUST REMAIN|REMAINS) WITH(?:IN)? (\d+) MIN/, 'MIN')
+    || (/\bCARGO (?:COMPARTMENT|ZONE)S?\b.*\bEMPTY\b/.test(s) ? 'CARGO' : /\bPASSENGERS\b/.test(s) && !/\bPERSONS\b/.test(s) ? 'PAX' : /\bPERSONS\b/.test(s) ? 'PERSONS'
+      : /\bSINGLE EUROPEAN SKY\b/.test(s) ? 'SES' : /\bADS-B REPORTING\b/.test(s) ? 'ADSB' : s);
+}
+// "Use MEL item 30-21-01-02 (O) procedure": the limits are written in that item
+const OPS_SEE = /\bUse MEL items? (\d\d-[\d-]+[A-Z]?) (?:Operations )?\(O\) procedure/i;
+const opsOf = it => AB ? opsFor(it) : (it.ops || []).flatMap(b => { const m = OPS_SEE.exec(b[1]), o = m && DB.mel.find(x => x.n === m[1]); return o ? [b, ...(o.ops || [])] : [b]; });
 // Airbus ops procedures can have several versions for different tails, each after an "Applicable to:" line: keep the selected tail's
 function opsFor(it) {
   const ops = it.ops || [];
@@ -714,24 +747,40 @@ function opsFor(it) {
   return out;
 }
 function opsLimits(it) {
-  const out = [];
-  for (const k of ['remarks', 'ops']) for (const [, t] of (k === 'ops' ? opsFor(it) : it[k] || [])) for (let s of sentences(t)) {
-    s = stripMark(s).replace(/^.*?\bprovided(?: that)?:?\s+/i, '');
-    s = stripMark(s).replace(/[,;]?\s*(?:and|or)\s*$/i, '').replace(/[.:,;\s]+$/, '');
-    if (s.length < 8 || s.length > 140 || /^NOTE/i.test(s)) continue;
-    if (!LIM_KEY.test(s) || !LIM_VERB.test(s)) continue;
-    const u = U(s); if (!out.includes(u)) out.push(u);
+  const hard = [], soft = []; let perf = false;
+  const seen = new Set();
+  const add = (to, s) => { const u = U(s), k = limTopic(u); if (!seen.has(k)) { seen.add(k); to.push(u); } };
+  for (const k of ['remarks', 'ops', 'ops_note']) for (const [, t] of (k === 'ops' ? opsOf(it) : it[k] || [])) for (let s of sentences(t)) {
+    s = stripMark(s).replace(/^.*?\bprovided(?: that)?\s*:?\s+/i, '');
+    const note = /^(?:.{0,8}\s)?NOTE\s*\d*\s*:/i.test(s);
+    s = stripMark(s.replace(/^(?:.{0,8}\s)?NOTE\s*\d*\s*:\s*/i, '')).replace(/^-\s+/, '').replace(/^Procedures are established and used to verify\s+/i, '').replace(/\s+Refer to (?:FCOM|AFM|OpsProc)\b.*$/i, '').replace(/[.\s]+$/, '').replace(/[,;]?\s*\b(?:and|or)$/i, '').replace(/[.:,;\s]+$/, '');
+    if (s.length < 8 || LIM_NONE.test(s)) continue;
+    if (/\ball-engine\b/i.test(s) && LIM_PERF.test(s)) { perf = true; continue; }
+    if (s.length <= 140 && LIM_KEY.test(s) && LIM_VERB.test(s)) { add(note || (k === 'ops_note' && LIM_COND.test(s)) ? soft : hard, s); continue; }
+    if (k === 'ops_note' && !/\bshould not be carried\b|\b(?:is|are) not (?:allowed|permitted)\b/i.test(s)) continue;
+    if (LIM_PERF.test(s)) { perf = true; continue; }
+    if (s.length > 400) continue;
+    if (LIM_MORE.test(s)) add(note || k === 'ops_note' || LIM_COND.test(s) ? soft : hard, s);
+    else if (LIM_ASK.test(s)) add(soft, s);
   }
-  // "flight must remain within 180 minutes..." repeats an EDTO 180 limit already listed
-  return out.filter(x => { const m = /^FLIGHT MUST REMAIN WITHIN (\d+)/.exec(x); return !(m && out.some(y => y !== x && /EDTO/.test(y) && y.includes(m[1]))); });
+  if (perf) soft.push(`PERFORMANCE PENALTY IAW MEL ${it.n}`);
+  // "flight must remain within 180 minutes..." repeats an EDTO 180 limit already listed (60 minutes = no EDTO)
+  const twice = x => { const m = /^(?:THE )?FLIGHT (?:MUST REMAIN|REMAINS) WITH(?:IN)? (\d+) MIN/.exec(x); return !!m && hard.some(y => y !== x && /EDTO/.test(y) && (y.includes(m[1]) || (m[1] === '60' && /^EDTO IS NOT CONDUCTED/.test(y)))); };
+  return { hard: hard.filter(x => !twice(x)), soft };
 }
-const REP = /(once each flight day|each flight day|before each (?:flight|departure)|prior to each (?:flight|departure)|first flight of (?:each|the) day|every \d+ (?:calendar )?(?:days|flights|flight hours|hours)|at intervals not to exceed|during each [a-z ]*check|daily check)/i;
+const REP = new RegExp([
+  /\b(?:once |each |every )(?:flight |calendar )?day\b/, /\b(?:once|one time) (?:per|a) (?:flight |calendar )?day\b/, /\bfirst flight of (?:each|the) day\b/, /\bdaily check\b/, /\bat intervals not to exceed\b/,
+  /\b(?:before|prior to|after|at|on) (?:each|every) (?:flight|departure|dispatch|pre-?flight|re-?fuel\w*|aircraft repowering|engine start|APU start|pushback|attempt to open)\b/, /\bduring each [a-z ]*check\b/,
+  /\bevery (?:\d+|two|three|four|five|six|seven|eight|nine|ten) (?:consecutive )?(?:calendar |flight )?(?:days?|flights?|hours?|cycles?)\b/, /\beach time\b/, /^each refuel/,
+].map(r => r.source).join('|'), 'i');
 function repetitive(it) {
   if (!it) return '';
   const pick = (k, lv0) => (it[k] || []).filter(b => !lv0 || b[0] === 0).flatMap(b => sentences(b[1]))
-    .map(s => stripMark(s).replace(/\s*\((?:AMM|DDG)[^)]*\)\.?/g, '').replace(/[.\s]+$/, '')).filter(s => REP.test(s));
+    .map(s => stripMark(stripMark(s).replace(/^.*?\bprovided(?: that)?\s*:?\s+(?=\S)/i, '')).replace(/\s*\((?:AMM|DDG)[^)]*\)\.?/g, '').replace(/[.\s]+$/, '').replace(/[,;]?\s*\b(?:and|or)$/i, '').replace(/^NOTE\s*\d*\s*:\s*/i, '').replace(/[.:,;\s]+$/, ''))
+    // "until the next daily check" is the repair interval; "Before each departure:" alone is only the title of a list
+    .filter(s => s.length > 30 && !/\bflight crew must\b/i.test(s) && REP.test(s.replace(/\buntil the next daily check\b/ig, '')));
   let s = pick('maint', true); if (!s.length) s = pick('maint'); if (!s.length) s = pick('remarks');
-  return [...new Set(s.map(U))].slice(0, 3).join('. ');
+  return [...new Set(s.map(U))].slice(0, 6).join('. ');
 }
 const shortT = t => String(t || '').replace(/\s*\[[^\]]*\]/g, '').split(/\s*[(:,]\s*/)[0].replace(/\.$/, '').trim();
 // related MEL items the airplane "must also be dispatched using" (raised together with the main item)
@@ -874,7 +923,8 @@ function etlCfgMel(it, evs, a) {
     return { label: rows.length > 1 ? `CAT ${cat} (lắp ${r.inst} / cần ${r.req})` : '', dur: cat && cat !== '-' ? `CAT ${cat}` : '',
       calc, dlText, warn, needAmm: /\(M\)/.test(r.proc), ops: /\(O\)/.test(r.proc) ? 'YES' : 'NO' };
   });
-  return { add: 'B', ref: `MEL: ${it.n} REV${REV('MEL')}`, syms, sym: pre, ddg, mpRef, rep: repetitive(it), limits: opsLimits(it), limOn: true, rel: relatedOf(it),
+  const lim = opsLimits(it);   // limN: how many of the limits are ticked from the start
+  return { add: 'B', ref: `MEL: ${it.n} REV${REV('MEL')}`, syms, sym: pre, ddg, mpRef, rep: repetitive(it), limits: [...lim.hard, ...lim.soft], limN: lim.hard.length, limOn: true, rel: relatedOf(it),
     warn: applies(it) === false ? `Mục này KHÔNG áp dụng cho ${S.tail}.` : '', variants };
 }
 function etlCfgNef(n) {
@@ -932,6 +982,8 @@ function etlEntries(f, label) {
   return items;
 }
 
+const limAsk = (cfg, i) => cfg.limN !== undefined && i >= cfg.limN;
+const LIM_ASK_TAG = ' <span class="muted">(cân nhắc)</span>';
 function etlBox(cfg) {
   const st = { v: 0, touched: {} };
   const opt = (arr, sel) => arr.map(x => `<option${x === sel ? ' selected' : ''}>${esc(x)}</option>`).join('');
@@ -940,7 +992,7 @@ function etlBox(cfg) {
   const rel = (cfg.rel || []).flatMap((r, ri) => r.cands.map(c => {
     const rc = etlCfgMel(c.it, relatedEicas(c.it), parseCatA(c.it));
     const na = applies(c.it) === false;
-    return { ri, r, it: c.it, cfg: rc, on: r.kind === 'req' && !r.one && !c.multi && !na, na, sym: '', symT: false, desc: '', descT: false, lim: new Set(rc.limits.map((_, i) => i)) };
+    return { ri, r, it: c.it, cfg: rc, on: r.kind === 'req' && !r.one && !c.multi && !na, na, sym: '', symT: false, desc: '', descT: false, lim: new Set(rc.limits.map((_, i) => i).filter(i => !limAsk(rc, i))) };
   }));
   const naTot = (cfg.rel || []).reduce((a, r) => a + (r.na || 0), 0);
   const relGroup = (r, ri) => r.allNA ? '' : `<div class="rel-g">
@@ -953,7 +1005,7 @@ function etlBox(cfg) {
           <label>Triệu chứng ${esc(x.it.n)}<input data-rsym="${i}" autocapitalize="characters"></label>
           <div class="etl-chips">${x.cfg.syms.map(s => `<button type="button" class="chip" data-rchip="${i}" data-v="${esc(s)}">${esc(s)}</button>`).join('')}</div>
           <label>Mô tả hỏng hóc<input data-rdesc="${i}" autocapitalize="characters"></label>
-          ${x.cfg.limits.map((l, j) => `<label class="radio"><input type="checkbox" data-rlim="${i}:${j}" checked> OPS LIMIT: ${esc(l)}</label>`).join('')}
+          ${x.cfg.limits.map((l, j) => `<label class="radio"><input type="checkbox" data-rlim="${i}:${j}"${limAsk(x.cfg, j) ? '' : ' checked'}> OPS LIMIT: ${esc(l)}${limAsk(x.cfg, j) ? LIM_ASK_TAG : ''}</label>`).join('')}
           <a class="hint" href="${href('mel', x.it)}">Mở mục ${esc(x.it.n)} ›</a>
         </div>`).join('')}
       ${r.missing.map(n => `<div class="hint">${esc(n)}: không có trong MEL hiện hành.</div>`).join('')}
@@ -993,7 +1045,7 @@ function etlBox(cfg) {
     <label>MAINT REPETITIVE<textarea id="etlRep" rows="2"></textarea></label>
     <div class="f2"><label>OPS PROC<select id="etlOps"><option>YES</option><option>NO</option></select></label><span></span></div>
     <fieldset class="etl-lim"><legend>OPS LIMIT (mỗi hạn chế được tách thành một ADD liên kết)</legend>
-      ${cfg.limits.map((l, i) => `<label class="radio"><input type="checkbox" data-lim="${i}"${cfg.limOn === false ? '' : ' checked'}> ${esc(l)}</label>`).join('') || '<div class="hint">Không thấy hạn chế khai thác trong mục này.</div>'}
+      ${cfg.limits.map((l, i) => `<label class="radio"><input type="checkbox" data-lim="${i}"${cfg.limOn === false || limAsk(cfg, i) ? '' : ' checked'}> ${esc(l)}${limAsk(cfg, i) ? LIM_ASK_TAG : ''}</label>`).join('') || '<div class="hint">Không thấy hạn chế khai thác trong mục này.</div>'}
       <input id="etlLimX" placeholder="Hạn chế khác (nếu có)…" autocapitalize="characters">
     </fieldset>
   </div></details>`;
@@ -1027,6 +1079,7 @@ function etlBox(cfg) {
       out = etlEntries({ ...common, title: ref.replace(/\s+REV\s*\S*$/, '').replace(/^(\w+):\s*/, '$1 ').replace(/^NEF NEF-/, 'NEF-'), sym, add: a.add, desc, ref, dur: U(f('etlDur').value), dl,
         mp: U(f('etlMp').value), rep: U(f('etlRep').value), ops: f('etlOps').value, lims });
       const w = [!common.when ? 'Chọn lúc phát hiện (TRANSIT CHECK, TERM CHECK…) ở ô Phát hiện khi.' : '', cfg.warn, a.v.warn, !sym ? 'Chọn đúng EICAS message (hoặc nhập triệu chứng) ở ô Triệu chứng.' : '', a.v.needAmm && !s.amm && !st.touched.mp ? 'Nhập AMM REV (ô AMM REV ở phần Chỉnh chi tiết bên dưới, hoặc nút REV trên cùng) để hoàn thiện MAINT PROC.' : '',
+        !lims.length && cfg.limits.some((_, i) => limAsk(cfg, i)) ? 'OPS LIMIT đang ghi NO, nhưng MEL có câu có thể là hạn chế khai thác: xem các dòng (cân nhắc) ở phần OPS LIMIT bên dưới và tick nếu cần.' : '',
         !dl ? 'Chưa có DEADLINE: nhập tay theo điều kiện trong tài liệu.' : '', a.v.dlText && !st.touched.dl ? 'Hạn tính theo chuyến bay / flight day / điều kiện: không quy ra ngày được, kiểm tra lại cách ghi DEADLINE.' : ''];
       // related ADDs, raised together with the main one
       rel.forEach((x, i) => {
@@ -1321,6 +1374,14 @@ async function main() {
     }
   });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#revPanel').hidden) closeRevPanel(); });
+  // photo of a display -> messages (read on the device, see ocr.js)
+  $('#camBtn').onclick = async () => {
+    try {
+      const m = await import('./ocr.js');
+      m.openOcr({ label: DB.meta.label || 'B787', kind: EVNL(), alts: AB ? alts : null,
+        entries: DB.eicas.filter(o => !hiddenNA(o)), row: o => row('eicas', o, href('eicas', o)) });
+    } catch (e) { toast('Không mở được chức năng đọc ảnh. Kiểm tra mạng rồi thử lại.'); }
+  };
   const q = $('#q');
   q.addEventListener('input', () => {
     S.q = q.value;
