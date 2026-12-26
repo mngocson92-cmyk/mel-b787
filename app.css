@@ -477,3 +477,25 @@ html.iphone-app { --safe-top: calc(env(safe-area-inset-top, 0px) * 1.55); }
   .etl .f2 { grid-template-columns: 1fr; }
   .etl .etl-r1 { grid-template-areas: "w" "c" "t"; }
 }
+
+/* "Mã QR tải app": button in the top bar (before ⓘ) and full-screen QR */
+.qrbtn { border: 0; background: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; line-height: 1; }
+.qrbtn svg { display: block; }
+.qrmodal { background: #fff; }
+.qrmodal .qr-title { margin-left: 6px; font-weight: 700; }
+.qr-body { flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; align-items: center; gap: 12px; padding-bottom: calc(env(safe-area-inset-bottom) + 16px); }
+.qr-img { width: min(82vw, 52vh, 440px); height: auto; aspect-ratio: 1; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.qr-url { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 1rem; color: var(--ink); word-break: break-all; text-align: center; }
+.qr-act { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.qr-how { max-width: 560px; margin: 4px 0 0; padding-left: 1.3em; color: var(--ink); font-size: .95rem; }
+.qr-how li { margin: 4px 0; }
+body.qr-open { overflow: hidden; }
+.qrcard { display: flex; gap: 14px; align-items: flex-start; }
+.qrcard img { width: 111px; height: 111px; flex: none; }
+.qrcard .btn { margin-top: 8px; }
+@media (max-width: 380px) { .qrcard { flex-direction: column; } }
+/* header: one row on iPad and computers (QR button before ⓘ), two rows on phones (QR button at the end of the search row) */
+@media (min-width: 740px) { .sbox { flex: 1 1 160px; min-width: 150px; } }
+@media (min-width: 740px) and (max-width: 899px) { .tail-lbl { display: none; } }
+@media (max-width: 1299px) { .hidena .l { display: none; } .hidena .s { display: inline; } }
+@media (max-width: 739px) { .sbox { flex: 1 1 calc(100% - 44px); } .qrbtn { order: 6; } }

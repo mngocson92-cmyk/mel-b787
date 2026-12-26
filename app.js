@@ -583,8 +583,9 @@ function viewInfo() {
     ${AB ? '<tr><td class="nowrap"><b>MAINT PROC</b></td><td>Airbus: số AMM task lấy từ mục Reference(s) của MEL (ví dụ C/O I.A.W AMM 21-51-00-040-002 REV… > SATIS).</td></tr>' : ''}
     <tr><td class="nowrap"><b>Lý do defer</b></td><td>Thiếu thời gian, phụ tùng, dụng cụ/tài liệu hoặc nhân lực (MME 3.61.6.1).</td></tr></table>
     <p>Mỗi hạn chế khai thác (OPS LIMIT) được tách thành một ADD liên kết "REF ADD B …". Hạn tháng tính từ ngày phát hiện (UTC) cộng số tháng.</p></div>
-    <div class="card"><b>Cài lên màn hình chính</b><br>iPad/iPhone (Safari): nút Chia sẻ → "Thêm vào MH chính".<br>Android/PC (Chrome, Edge): menu → "Cài đặt ứng dụng".</div>
+    <div class="card qrcard"><img src="icons/qr-app.svg" alt="Mã QR tải app"><div><b>Chia sẻ, cài lên màn hình chính</b><br>Đồng nghiệp quét mã này bằng Camera để mở app (${esc(APP_URL.replace(/^https:\/\//, ''))}).<br>iPad/iPhone (Safari): nút Chia sẻ → "Thêm vào MH chính".<br>Android/PC (Chrome, Edge): menu → "Cài đặt ứng dụng".<br><button type="button" class="btn" id="qrInfo">Hiện mã QR to</button></div></div>
     <p class="hint">Công cụ hỗ trợ tra cứu nội bộ. Tài liệu gốc đã phê duyệt luôn là căn cứ cuối cùng.</p></div>`;
+  $('#qrInfo').onclick = openQr;
   offlineStatus();
 }
 async function offlineStatus() {
@@ -1314,6 +1315,35 @@ function find(n) {
     ${!list.length && !cd.length ? `<div class="card muted">Không có mục này trong MEL ${esc(DB.meta.label || 'B787')} hiện hành${AB ? (S.tail && S.hideNA ? ' cho ' + esc(S.tail) : '') : ' (có thể thuộc 787-8 hoặc đã bị xoá)'}.</div>` : ''}</div>`;
   setDepth(2);
 }
+// "Mã QR tải app": a colleague scans it with the phone camera; the QR is a static SVG of the live link (works offline)
+const APP_URL = 'https://mngocson92-cmyk.github.io/mel-b787/';
+function openQr() {
+  let m = $('#qrModal');
+  if (!m) {
+    m = document.createElement('div'); m.id = 'qrModal'; m.className = 'modal qrmodal'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-label', 'Mã QR tải app');
+    m.innerHTML = `<div class="modal-bar"><button type="button" class="btn" id="qrClose">✕ Đóng</button><span class="qr-title">Quét mã để tải app</span></div>
+      <div class="qr-body">
+        <img class="qr-img" src="icons/qr-app.svg" alt="Mã QR: ${esc(APP_URL)}">
+        <div class="qr-url">${esc(APP_URL.replace(/^https:\/\//, ''))}</div>
+        <div class="qr-act"><button type="button" class="btn" id="qrCopy">📋 Sao chép link</button>${navigator.share ? '<button type="button" class="btn" id="qrShare">↗ Gửi link…</button>' : ''}</div>
+        <ol class="qr-how">
+          <li>Đồng nghiệp mở <b>Camera</b>, hướng vào mã, bấm vào link hiện ra.</li>
+          <li>Cài lên màn hình chính. iPhone/iPad (Safari): nút Chia sẻ → <b>Thêm vào MH chính</b>. Android (Chrome): menu ⋮ → <b>Cài đặt ứng dụng</b>.</li>
+          <li>Mở app một lần khi có mạng để lưu dữ liệu. Vào ⓘ bấm <b>Tải để dùng offline</b> để có trang gốc PDF khi không có mạng.</li>
+        </ol>
+      </div>`;
+    document.body.appendChild(m);
+    const close = () => { m.hidden = true; document.body.classList.remove('qr-open'); $('#qrBtn')?.focus(); };
+    $('#qrClose', m).onclick = close;
+    m.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+    $('#qrCopy', m).onclick = async () => {
+      try { await navigator.clipboard.writeText(APP_URL); toast('Đã sao chép link app.', 2500); }
+      catch { prompt('Sao chép link app:', APP_URL); }
+    };
+    const sh = $('#qrShare', m); if (sh) sh.onclick = () => navigator.share({ title: 'Tra cứu MEL', text: 'App tra cứu MEL (B787, A321, A350), dùng được offline:', url: APP_URL }).catch(() => {});
+  }
+  m.hidden = false; document.body.classList.add('qr-open'); $('#qrClose', m).focus();
+}
 function toast(msg, ms = 4000) { const t = $('#toast'); t.innerHTML = msg; t.hidden = false; clearTimeout(t._h); if (ms) t._h = setTimeout(() => t.hidden = true, ms); }
 
 async function checkPdf() {
@@ -1377,6 +1407,7 @@ async function main() {
   });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#revPanel').hidden) closeRevPanel(); });
   // photo of a display -> messages (read on the device, see ocr.js)
+  $('#qrBtn').onclick = openQr;
   $('#camBtn').onclick = async () => {
     try {
       const m = await import('./ocr.js');
